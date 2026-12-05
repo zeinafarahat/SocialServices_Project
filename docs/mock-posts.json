@@ -1,0 +1,92 @@
+{
+  "posts": [
+    {
+      "_id": "mock-1",
+      "platform": "x",
+      "platformPostId": "1864790000000000001",
+      "accountId": "mock-account-x",
+      "author": { "id": "1001", "username": "zeina_dev", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
+      "text": "Text-only post on X. The feed should still look good without any media.",
+      "media": [],
+      "permalink": "https://x.com/zeina_dev/status/1864790000000000001",
+      "createdAt": "2026-12-05T14:30:00.000Z"
+    },
+    {
+      "_id": "mock-2",
+      "platform": "instagram",
+      "platformPostId": "18000000000000002",
+      "accountId": "mock-account-ig",
+      "author": { "id": "2002", "username": "zeina.creates", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
+      "text": "Single photo on Instagram 📸",
+      "media": [{ "type": "image", "url": "https://picsum.photos/seed/smi-2/800/800" }],
+      "permalink": "https://www.instagram.com/p/MOCK2/",
+      "createdAt": "2026-12-05T11:10:00.000Z"
+    },
+    {
+      "_id": "mock-3",
+      "platform": "x",
+      "platformPostId": "1864790000000000003",
+      "accountId": "mock-account-x",
+      "author": { "id": "1001", "username": "zeina_dev", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
+      "text": "A video post on X.",
+      "media": [
+        {
+          "type": "video",
+          "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+          "previewUrl": "https://picsum.photos/seed/smi-3/800/450"
+        }
+      ],
+      "permalink": "https://x.com/zeina_dev/status/1864790000000000003",
+      "createdAt": "2026-12-04T19:45:00.000Z"
+    },
+    {
+      "_id": "mock-4",
+      "platform": "instagram",
+      "platformPostId": "18000000000000004",
+      "accountId": "mock-account-ig",
+      "author": { "id": "2002", "username": "zeina.creates", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
+      "text": "Carousel with three photos — swipe through them.",
+      "media": [
+        { "type": "image", "url": "https://picsum.photos/seed/smi-4a/800/800" },
+        { "type": "image", "url": "https://picsum.photos/seed/smi-4b/800/800" },
+        { "type": "image", "url": "https://picsum.photos/seed/smi-4c/800/800" }
+      ],
+      "permalink": "https://www.instagram.com/p/MOCK4/",
+      "createdAt": "2026-12-03T09:00:00.000Z"
+    },
+    {
+      "_id": "mock-5",
+      "platform": "x",
+      "platformPostId": "1864790000000000005",
+      "accountId": "mock-account-x",
+      "author": { "id": "1001", "username": "zeina_dev", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
+      "text": "Two photos on X, plus a broken image URL to test the placeholder.",
+      "media": [
+        { "type": "image", "url": "https://picsum.photos/seed/smi-5/800/600" },
+        { "type": "image", "url": "https://example.invalid/broken-image.jpg" }
+      ],
+      "permalink": "https://x.com/zeina_dev/status/1864790000000000005",
+      "createdAt": "2026-12-02T16:20:00.000Z"
+    },
+    {
+      "_id": "mock-6",
+      "platform": "instagram",
+      "platformPostId": "18000000000000006",
+      "accountId": "mock-account-ig",
+      "author": { "id": "2002", "username": "zeina.creates", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
+      "text": "",
+      "media": [
+        {
+          "type": "video",
+          "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm",
+          "previewUrl": "https://picsum.photos/seed/smi-6/800/800"
+        }
+      ],
+      "permalink": "https://www.instagram.com/reel/MOCK6/",
+      "createdAt": "2026-12-01T20:00:00.000Z"
+    }
+  ],
+  "page": 1,
+  "limit": 20,
+  "total": 6
+}

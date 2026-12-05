@@ -1,0 +1,119 @@
+# API contract
+
+Everyone builds against this file. Agree on it in the kickoff call, then don't change it
+without telling the whole team: the normalizers (Members 1 and 2), the database (Member 3)
+and the frontend (Members 3, 4 and 5) all depend on it.
+
+## 1. The Post object
+
+Every post from every platform has this shape. Normalizers output it, MongoDB stores it,
+and `GET /api/posts` returns it.
+
+```json
+{
+  "_id": "6751f0c2a1b2c3d4e5f60718",
+  "platform": "x",
+  "platformPostId": "1864790123456789012",
+  "accountId": "6751ef00a1b2c3d4e5f60001",
+  "author": {
+    "id": "1520000000000000000",
+    "username": "zeina_dev",
+    "name": "Zeina",
+    "avatarUrl": "https://pbs.twimg.com/profile_images/.../photo.jpg"
+  },
+  "text": "Our NETW903 project is live!",
+  "media": [
+    { "type": "image", "url": "https://pbs.twimg.com/media/....jpg" },
+    { "type": "video", "url": "https://video.twimg.com/....mp4", "previewUrl": "https://pbs.twimg.com/....jpg" }
+  ],
+  "permalink": "https://x.com/zeina_dev/status/1864790123456789012",
+  "createdAt": "2026-12-05T14:30:00.000Z",
+  "firstSeenAt": "2026-12-05T15:00:00.000Z",
+  "lastFetchedAt": "2026-12-05T15:00:00.000Z"
+}
+```
+
+| Field | Rules |
+| --- | --- |
+| `platform` | `"x"` or `"instagram"` only |
+| `platformPostId` | the ID on the platform, as a string. With `platform` it is unique: this is what prevents duplicates |
+| `text` | `""` when the post has no text (never `null`) |
+| `media` | `[]` when the post has no media. `type` is `"image"`, `"video"` or `"gif"`. For videos, `url` must be playable in a `<video>` tag (mp4) |
+| `createdAt` | when it was posted on the platform, ISO 8601 in UTC. The feed is sorted by this, newest first |
+
+## 2. Endpoints
+
+All responses are JSON. The frontend calls them with `fetch('/api/...')` (Vite proxies to the backend).
+
+| Method | URL | Login needed | Owner |
+| --- | --- | --- | --- |
+| GET | `/api/health` | no | Member 3 |
+| GET | `/auth/x/login` → redirects to X | no | Member 1 |
+| GET | `/auth/x/callback` → redirects to the frontend | no | Member 1 |
+| GET | `/auth/instagram/login` → redirects to Instagram | no | Member 2 |
+| GET | `/auth/instagram/callback` → redirects to the frontend | no | Member 2 |
+| POST | `/auth/logout` | yes | Member 4 |
+| GET | `/api/me` | yes | Member 4 |
+| GET | `/api/posts` | yes | Member 3 |
+| POST | `/api/feed/refresh` | yes | Member 3 |
+
+### GET /api/me
+
+```json
+{
+  "user": { "_id": "6751eeffa1b2c3d4e5f60000", "displayName": "Zeina" },
+  "accounts": [
+    { "_id": "6751ef00a1b2c3d4e5f60001", "platform": "x", "username": "zeina_dev", "needsReconnect": false },
+    { "_id": "6751ef00a1b2c3d4e5f60002", "platform": "instagram", "username": "zeina.creates", "needsReconnect": false }
+  ]
+}
+```
+
+### GET /api/posts
+
+Query parameters (all optional):
+
+| Param | Example | Meaning |
+| --- | --- | --- |
+| `platform` | `x` | only this platform |
+| `accountId` | `6751ef00a1b2c3d4e5f60001` | only this linked account |
+| `author` | `zeina` | author username contains this text (case-insensitive) |
+| `from`, `to` | `2026-12-01`, `2026-12-05` | posted between these dates (inclusive) |
+| `page`, `limit` | `1`, `20` | pagination, default page 1, 20 per page |
+
+```json
+{ "posts": [ /* Post objects, newest first */ ], "page": 1, "limit": 20, "total": 57 }
+```
+
+### POST /api/feed/refresh
+
+Fetches the **latest** posts from every linked account (our refresh choice: latest, not most popular),
+saves them without duplicates, and reports what happened. One platform failing does not stop the other.
+
+```json
+{
+  "inserted": 6,
+  "updated": 14,
+  "errors": [
+    { "platform": "instagram", "code": "TOKEN_EXPIRED", "message": "Instagram session expired, please reconnect." }
+  ]
+}
+```
+
+## 3. Errors
+
+Every error has the same shape, so the frontend can show `error.message` directly:
+
+```json
+{ "error": { "message": "Please log in first.", "code": "NOT_LOGGED_IN" } }
+```
+
+| Status | `code` | When |
+| --- | --- | --- |
+| 401 | `NOT_LOGGED_IN` | no session |
+| 401 | `TOKEN_EXPIRED` | the platform token expired and could not be refreshed |
+| 404 | `NOT_FOUND` | unknown route |
+| 429 | `RATE_LIMITED` | the platform rate-limited us |
+| 501 | `NOT_IMPLEMENTED` | a stub that nobody has written yet |
+| 503 | `PLATFORM_UNREACHABLE` | network error or timeout calling X / Instagram |
+| 500 | `INTERNAL_ERROR` | anything unexpected |
