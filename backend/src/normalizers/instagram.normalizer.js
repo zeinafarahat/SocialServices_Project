@@ -10,13 +10,63 @@
  *     text, media: [{ type, url, previewUrl }], permalink, createdAt: Date }
  */
 export function normalizeInstagramPosts(apiResponse, account) {
-  // TODO (Member 2, Sun 6 Dec):
-  // - posts are in apiResponse.data
-  // - IMAGE  -> media: [{ type: 'image', url: item.media_url }]
-  // - VIDEO  -> media: [{ type: 'video', url: item.media_url, previewUrl: item.thumbnail_url }]
-  // - CAROUSEL_ALBUM -> one media entry per item.children.data[]
-  // - text = item.caption || ''
-  // - author comes from the account (Instagram only returns your own media)
-  // - permalink = item.permalink, createdAt = new Date(item.timestamp)
-  return [];
+  const items = Array.isArray(apiResponse?.data) ? apiResponse.data : [];
+
+  const posts = [];
+  for (const item of items) {
+    const createdAt = parseTimestamp(item?.timestamp);
+    // Without an id or a date we cannot store the post (both are required and form the unique key): skip it.
+    if (!item?.id || !createdAt) continue;
+
+    posts.push({
+      platform: 'instagram',
+      platformPostId: String(item.id),
+      accountId: account._id,
+      // Instagram only returns the logged-in user's own media, so the author is the linked account.
+      author: {
+        id: account.platformUserId,
+        username: item.username || account.username,
+        name: account.displayName || account.username,
+        avatarUrl: account.avatarUrl,
+      },
+      text: item.caption || '',
+      media: extractMedia(item),
+      permalink: item.permalink,
+      createdAt,
+    });
+  }
+  return posts;
+}
+
+/** IMAGE / VIDEO give one media entry, CAROUSEL_ALBUM gives one per child. */
+function extractMedia(item) {
+  if (item.media_type === 'CAROUSEL_ALBUM') {
+    const children = Array.isArray(item.children?.data) ? item.children.data : [];
+    return children.map(toMedia).filter(Boolean);
+  }
+  const single = toMedia(item);
+  return single ? [single] : [];
+}
+
+/** One IMAGE or VIDEO object -> { type, url, previewUrl? }, or null when it has no usable URL. */
+function toMedia(m) {
+  if (!m?.media_url) return null; // e.g. media removed for copyright reasons
+  if (m.media_type === 'VIDEO') {
+    const video = { type: 'video', url: m.media_url };
+    if (m.thumbnail_url) video.previewUrl = m.thumbnail_url;
+    return video;
+  }
+  if (m.media_type === 'IMAGE') return { type: 'image', url: m.media_url };
+  return null;
+}
+
+/**
+ * Instagram sends "2026-12-05T14:30:00+0000" (offset without a colon). Add the colon so every
+ * JavaScript engine parses it, and return null for a missing or invalid date.
+ */
+function parseTimestamp(value) {
+  if (!value) return null;
+  const fixed = String(value).replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const date = new Date(fixed);
+  return Number.isNaN(date.getTime()) ? null : date;
 }
