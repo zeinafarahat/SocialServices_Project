@@ -2,6 +2,7 @@
 // OWNERS: health -> Member 3, me -> Member 4, posts + refresh -> Member 3.
 import { isDbConnected } from '../config/db.js';
 import { notImplemented } from '../utils/AppError.js';
+import * as feedService from '../services/feed.service.js';
 
 // GET /api/health: quick check that the server and database are up. Works already.
 export function health(_req, res) {
@@ -23,8 +24,9 @@ export async function getPosts(req, res) {
 }
 
 // POST /api/feed/refresh (Member 3)
+// Always answers 200 with a summary, even when one platform failed: the failures are listed in
+// `errors` so the UI can show them while still displaying the posts that did arrive.
 export async function refresh(req, res) {
-  // TODO: const result = await feedService.refreshFeed(req.session.userId);
-  //       res.json(result)   // { inserted, updated, errors: [...] }
-  throw notImplemented('refresh feed', 'Member 3');
+  const result = await feedService.refreshFeed(req.session.userId);
+  res.json(result); // { inserted, updated, errors: [{ platform, code, message }] }
 }
