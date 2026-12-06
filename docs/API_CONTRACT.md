@@ -100,6 +100,11 @@ saves them without duplicates, and reports what happened. One platform failing d
 }
 ```
 
+The answer is `200` even when a platform fails: each failure is one entry in `errors`. `inserted` counts new posts,
+`updated` counts posts we already had (found again by `platform` + `platformPostId`, so never duplicated).
+An `errors[].code` is the platform error (`TOKEN_EXPIRED`, `RATE_LIMITED`, `PLATFORM_UNREACHABLE`, `NOT_IMPLEMENTED`),
+`INVALID_POSTS` (some posts were unavailable or incomplete and were skipped) or `REFRESH_FAILED` (anything unexpected).
+
 ## 3. Errors
 
 Every error has the same shape, so the frontend can show `error.message` directly:
@@ -116,4 +121,5 @@ Every error has the same shape, so the frontend can show `error.message` directl
 | 429 | `RATE_LIMITED` | the platform rate-limited us |
 | 501 | `NOT_IMPLEMENTED` | a stub that nobody has written yet |
 | 503 | `PLATFORM_UNREACHABLE` | network error or timeout calling Threads / Instagram |
+| 503 | `DB_UNAVAILABLE` | the database is not reachable (refresh and feed endpoints) |
 | 500 | `INTERNAL_ERROR` | anything unexpected |
