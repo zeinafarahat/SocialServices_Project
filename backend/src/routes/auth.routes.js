@@ -4,8 +4,8 @@ import * as auth from '../controllers/auth.controller.js';
 
 const router = Router();
 
-router.get('/x/login', auth.xLogin);
-router.get('/x/callback', auth.xCallback);
+router.get('/threads/login', auth.threadsLogin);
+router.get('/threads/callback', auth.threadsCallback);
 
 router.get('/instagram/login', auth.instagramLogin);
 router.get('/instagram/callback', auth.instagramCallback);

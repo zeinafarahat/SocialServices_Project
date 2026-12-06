@@ -1,6 +1,6 @@
 # Social Media Integrator: NETW903 Project 1
 
-One page that shows posts from **X** and **Instagram** together, sorted by date, with filters,
+One page that shows posts from **Threads** and **Instagram** together, sorted by date, with filters,
 a refresh button, photos and videos. Posts are stored in MongoDB without duplicates.
 
 **Refresh choice:** we fetch the **latest** posts (reverse chronological), not the most popular ones.
@@ -12,14 +12,14 @@ a refresh button, photos and videos. Posts are stored in MongoDB without duplica
 | Frontend | React + Vite, Tailwind CSS |
 | Backend | Node.js 20+, Express 5 |
 | Database | MongoDB Atlas + Mongoose |
-| Auth | OAuth 2.0 (X: PKCE, Instagram: Business Login), express-session |
+| Auth | OAuth 2.0 (Threads Login, Business Login for Instagram), express-session |
 | HTTP | axios (one shared client with timeouts and retries) |
 
 ## How data flows
 
 ```
 React UI ──(Refresh)──> Express /api/feed/refresh
-                           ├─ x.service ──────> X API ──────┐
+                           ├─ threads.service ─> Threads API ┐
                            └─ instagram.service ─> IG API ───┤ raw JSON
                                                              ▼
                               normalizers ──> shared Post objects
@@ -40,14 +40,14 @@ backend/
     models/                 User, LinkedAccount, Post (the shared contract)        (Member 3)
     routes/                 URL → controller mapping                               (Member 3)
     controllers/
-      auth.controller.js    X login (Member 1), Instagram login (Member 2), logout (Member 4)
+      auth.controller.js    Threads login (Rawan), Instagram login (Member 2), logout (Member 4)
       api.controller.js     /api/me (Member 4), /api/posts + /api/feed/refresh (Member 3)
     services/
-      x.service.js          calls the X API                                        (Member 1)
+      threads.service.js    calls the Threads API                                  (Rawan)
       instagram.service.js  calls the Instagram API                                (Member 2)
       feed.service.js       refresh, upsert (no duplicates), feed query            (Member 3)
     normalizers/
-      x.normalizer.js       X JSON → Post                                          (Member 1)
+      threads.normalizer.js Threads JSON → Post                                    (Rawan)
       instagram.normalizer.js  Instagram JSON → Post                               (Member 2)
     middleware/
       requireAuth.js        blocks requests without a login                        (Member 4)
@@ -87,9 +87,9 @@ Every unfinished function says who owns it and what to do in a `TODO` comment, a
 1. Never commit to `main` directly. Create a branch for each task:
    ```bash
    git checkout main && git pull
-   git checkout -b feature/x-oauth          # e.g. feature/instagram-normalizer, feature/media-gallery
+   git checkout -b feature/threads-oauth    # e.g. feature/instagram-normalizer, feature/media-gallery
    ```
-2. Commit small, clear steps: `git commit -m "Add X OAuth callback"`.
+2. Commit small, clear steps: `git commit -m "Add Threads OAuth callback"`.
 3. Push and open a Pull Request on GitHub. Your reviewer (see the task doc) approves before merging.
 4. **Never commit `.env`** or any key or token. `.gitignore` already blocks `.env`; double-check with `git status`.
 5. If you change `docs/API_CONTRACT.md` or a model, tell the whole team first.

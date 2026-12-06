@@ -1,6 +1,6 @@
 // An error that carries an HTTP status code. Throw it anywhere; errorHandler.js turns it into JSON.
 //   throw new AppError(404, 'Post not found');
-//   throw new AppError(502, 'X API is unavailable', 'X_UNAVAILABLE');
+//   throw new AppError(502, 'Threads API is unavailable', 'PLATFORM_UNAVAILABLE');
 export class AppError extends Error {
   constructor(statusCode, message, code) {
     super(message);

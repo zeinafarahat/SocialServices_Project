@@ -11,10 +11,10 @@ export const env = {
   mongoUri: process.env.MONGODB_URI,
   sessionSecret: process.env.SESSION_SECRET,
   tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
-  x: {
-    clientId: process.env.X_CLIENT_ID,
-    clientSecret: process.env.X_CLIENT_SECRET,
-    callbackUrl: process.env.X_CALLBACK_URL,
+  threads: {
+    appId: process.env.THREADS_APP_ID, // the THREADS app ID, not the Meta/Facebook one
+    appSecret: process.env.THREADS_APP_SECRET,
+    callbackUrl: process.env.THREADS_CALLBACK_URL,
   },
   instagram: {
     appId: process.env.INSTAGRAM_APP_ID,
@@ -42,6 +42,6 @@ export function validateEnv() {
 
   // Platform keys are optional at startup so each member can run the server
   // before every platform is set up. Their routes will report what is missing.
-  if (!env.x.clientId) console.warn('X_CLIENT_ID not set: X login will not work yet.');
+  if (!env.threads.appId) console.warn('THREADS_APP_ID not set: Threads login will not work yet.');
   if (!env.instagram.appId) console.warn('INSTAGRAM_APP_ID not set: Instagram login will not work yet.');
 }

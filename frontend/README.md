@@ -36,7 +36,8 @@ export default defineConfig({
 });
 ```
 
-Login buttons are plain links: `<a href="/auth/x/login">Continue with X</a>`.
+Login buttons are plain links: `<a href="/auth/threads/login">Continue with Threads</a>` and
+`<a href="/auth/instagram/login">Continue with Instagram</a>`.
 
 ## Until the backend is ready
 

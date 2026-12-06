@@ -2,7 +2,7 @@
 // The heart of the app: syncs posts from both platforms into MongoDB and reads the combined feed back.
 //
 // Data flow on refresh:
-//   platform API --(x.service / instagram.service)--> raw JSON
+//   platform API --(threads.service / instagram.service)--> raw JSON
 //     --(normalizers)--> shared Post objects --(upsertPosts)--> MongoDB
 //   The feed endpoint then reads from MongoDB only, sorted by createdAt.
 import { notImplemented } from '../utils/AppError.js';
@@ -17,7 +17,7 @@ export async function refreshFeed(userId) {
   // 1. accounts = LinkedAccount.find({ userId }).select('+accessToken +refreshToken')
   // 2. for each account: raw = service.fetchPosts(account); posts = normalizer(raw, account)
   // 3. Promise.allSettled over the accounts; collect rejected ones into `errors`
-  // 4. upsertPosts(posts) for each fulfilled one; update account.lastSyncedAt / lastSinceId
+  // 4. upsertPosts(posts) for each fulfilled one; update account.lastSyncedAt
   throw notImplemented('feed refresh', 'Member 3');
 }
 
