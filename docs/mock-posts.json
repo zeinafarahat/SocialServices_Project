@@ -2,13 +2,13 @@
   "posts": [
     {
       "_id": "mock-1",
-      "platform": "x",
-      "platformPostId": "1864790000000000001",
-      "accountId": "mock-account-x",
+      "platform": "threads",
+      "platformPostId": "18053000000000001",
+      "accountId": "mock-account-threads",
       "author": { "id": "1001", "username": "zeina_dev", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
-      "text": "Text-only post on X. The feed should still look good without any media.",
+      "text": "Text-only post on Threads. The feed should still look good without any media.",
       "media": [],
-      "permalink": "https://x.com/zeina_dev/status/1864790000000000001",
+      "permalink": "https://www.threads.com/@zeina_dev/post/MOCK1",
       "createdAt": "2026-12-05T14:30:00.000Z"
     },
     {
@@ -24,11 +24,11 @@
     },
     {
       "_id": "mock-3",
-      "platform": "x",
-      "platformPostId": "1864790000000000003",
-      "accountId": "mock-account-x",
+      "platform": "threads",
+      "platformPostId": "18053000000000003",
+      "accountId": "mock-account-threads",
       "author": { "id": "1001", "username": "zeina_dev", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
-      "text": "A video post on X.",
+      "text": "A video post on Threads.",
       "media": [
         {
           "type": "video",
@@ -36,7 +36,7 @@
           "previewUrl": "https://picsum.photos/seed/smi-3/800/450"
         }
       ],
-      "permalink": "https://x.com/zeina_dev/status/1864790000000000003",
+      "permalink": "https://www.threads.com/@zeina_dev/post/MOCK3",
       "createdAt": "2026-12-04T19:45:00.000Z"
     },
     {
@@ -56,16 +56,16 @@
     },
     {
       "_id": "mock-5",
-      "platform": "x",
-      "platformPostId": "1864790000000000005",
-      "accountId": "mock-account-x",
+      "platform": "threads",
+      "platformPostId": "18053000000000005",
+      "accountId": "mock-account-threads",
       "author": { "id": "1001", "username": "zeina_dev", "name": "Zeina", "avatarUrl": "https://i.pravatar.cc/100?img=47" },
-      "text": "Two photos on X, plus a broken image URL to test the placeholder.",
+      "text": "Two photos on Threads, plus a broken image URL to test the placeholder.",
       "media": [
         { "type": "image", "url": "https://picsum.photos/seed/smi-5/800/600" },
         { "type": "image", "url": "https://example.invalid/broken-image.jpg" }
       ],
-      "permalink": "https://x.com/zeina_dev/status/1864790000000000005",
+      "permalink": "https://www.threads.com/@zeina_dev/post/MOCK5",
       "createdAt": "2026-12-02T16:20:00.000Z"
     },
     {

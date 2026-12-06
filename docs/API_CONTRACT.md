@@ -12,21 +12,21 @@ and `GET /api/posts` returns it.
 ```json
 {
   "_id": "6751f0c2a1b2c3d4e5f60718",
-  "platform": "x",
-  "platformPostId": "1864790123456789012",
+  "platform": "threads",
+  "platformPostId": "18053211234567890",
   "accountId": "6751ef00a1b2c3d4e5f60001",
   "author": {
     "id": "1520000000000000000",
     "username": "zeina_dev",
     "name": "Zeina",
-    "avatarUrl": "https://pbs.twimg.com/profile_images/.../photo.jpg"
+    "avatarUrl": "https://scontent.cdninstagram.com/.../profile.jpg"
   },
   "text": "Our NETW903 project is live!",
   "media": [
-    { "type": "image", "url": "https://pbs.twimg.com/media/....jpg" },
-    { "type": "video", "url": "https://video.twimg.com/....mp4", "previewUrl": "https://pbs.twimg.com/....jpg" }
+    { "type": "image", "url": "https://scontent.cdninstagram.com/....jpg" },
+    { "type": "video", "url": "https://scontent.cdninstagram.com/....mp4", "previewUrl": "https://scontent.cdninstagram.com/....jpg" }
   ],
-  "permalink": "https://x.com/zeina_dev/status/1864790123456789012",
+  "permalink": "https://www.threads.com/@zeina_dev/post/DAbCdEfGhIj",
   "createdAt": "2026-12-05T14:30:00.000Z",
   "firstSeenAt": "2026-12-05T15:00:00.000Z",
   "lastFetchedAt": "2026-12-05T15:00:00.000Z"
@@ -35,7 +35,7 @@ and `GET /api/posts` returns it.
 
 | Field | Rules |
 | --- | --- |
-| `platform` | `"x"` or `"instagram"` only |
+| `platform` | `"threads"` or `"instagram"` only |
 | `platformPostId` | the ID on the platform, as a string. With `platform` it is unique: this is what prevents duplicates |
 | `text` | `""` when the post has no text (never `null`) |
 | `media` | `[]` when the post has no media. `type` is `"image"`, `"video"` or `"gif"`. For videos, `url` must be playable in a `<video>` tag (mp4) |
@@ -48,8 +48,8 @@ All responses are JSON. The frontend calls them with `fetch('/api/...')` (Vite p
 | Method | URL | Login needed | Owner |
 | --- | --- | --- | --- |
 | GET | `/api/health` | no | Member 3 |
-| GET | `/auth/x/login` → redirects to X | no | Member 1 |
-| GET | `/auth/x/callback` → redirects to the frontend | no | Member 1 |
+| GET | `/auth/threads/login` → redirects to Threads | no | Rawan |
+| GET | `/auth/threads/callback` → redirects to the frontend | no | Rawan |
 | GET | `/auth/instagram/login` → redirects to Instagram | no | Member 2 |
 | GET | `/auth/instagram/callback` → redirects to the frontend | no | Member 2 |
 | POST | `/auth/logout` | yes | Member 4 |
@@ -63,7 +63,7 @@ All responses are JSON. The frontend calls them with `fetch('/api/...')` (Vite p
 {
   "user": { "_id": "6751eeffa1b2c3d4e5f60000", "displayName": "Zeina" },
   "accounts": [
-    { "_id": "6751ef00a1b2c3d4e5f60001", "platform": "x", "username": "zeina_dev", "needsReconnect": false },
+    { "_id": "6751ef00a1b2c3d4e5f60001", "platform": "threads", "username": "zeina_dev", "needsReconnect": false },
     { "_id": "6751ef00a1b2c3d4e5f60002", "platform": "instagram", "username": "zeina.creates", "needsReconnect": false }
   ]
 }
@@ -75,7 +75,7 @@ Query parameters (all optional):
 
 | Param | Example | Meaning |
 | --- | --- | --- |
-| `platform` | `x` | only this platform |
+| `platform` | `threads` | only this platform |
 | `accountId` | `6751ef00a1b2c3d4e5f60001` | only this linked account |
 | `author` | `zeina` | author username contains this text (case-insensitive) |
 | `from`, `to` | `2026-12-01`, `2026-12-05` | posted between these dates (inclusive) |
@@ -100,6 +100,11 @@ saves them without duplicates, and reports what happened. One platform failing d
 }
 ```
 
+The answer is `200` even when a platform fails: each failure is one entry in `errors`. `inserted` counts new posts,
+`updated` counts posts we already had (found again by `platform` + `platformPostId`, so never duplicated).
+An `errors[].code` is the platform error (`TOKEN_EXPIRED`, `RATE_LIMITED`, `PLATFORM_UNREACHABLE`, `NOT_IMPLEMENTED`),
+`INVALID_POSTS` (some posts were unavailable or incomplete and were skipped) or `REFRESH_FAILED` (anything unexpected).
+
 ## 3. Errors
 
 Every error has the same shape, so the frontend can show `error.message` directly:
@@ -115,5 +120,6 @@ Every error has the same shape, so the frontend can show `error.message` directl
 | 404 | `NOT_FOUND` | unknown route |
 | 429 | `RATE_LIMITED` | the platform rate-limited us |
 | 501 | `NOT_IMPLEMENTED` | a stub that nobody has written yet |
-| 503 | `PLATFORM_UNREACHABLE` | network error or timeout calling X / Instagram |
+| 503 | `PLATFORM_UNREACHABLE` | network error or timeout calling Threads / Instagram |
+| 503 | `DB_UNAVAILABLE` | the database is not reachable (refresh and feed endpoints) |
 | 500 | `INTERNAL_ERROR` | anything unexpected |

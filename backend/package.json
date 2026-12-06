@@ -2,7 +2,7 @@
   "name": "social-media-integrator-backend",
   "version": "1.0.0",
   "private": true,
-  "description": "Backend for the NETW903 Social Media Integrator (X + Instagram)",
+  "description": "Backend for the NETW903 Social Media Integrator (Threads + Instagram)",
   "type": "module",
   "main": "src/server.js",
   "scripts": {

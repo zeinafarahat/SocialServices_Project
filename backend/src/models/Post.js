@@ -16,7 +16,7 @@ const mediaSchema = new mongoose.Schema(
 
 const postSchema = new mongoose.Schema({
   platform: { type: String, enum: PLATFORMS, required: true },
-  platformPostId: { type: String, required: true }, // the post's ID on X / Instagram
+  platformPostId: { type: String, required: true }, // the post's ID on Threads / Instagram
   accountId: { type: mongoose.Schema.Types.ObjectId, ref: 'LinkedAccount', required: true },
 
   author: {
