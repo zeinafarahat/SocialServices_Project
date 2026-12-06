@@ -2,13 +2,13 @@
 // A social media account that a user has connected, plus the tokens needed to call that platform's API.
 import mongoose from 'mongoose';
 
-export const PLATFORMS = ['x', 'instagram'];
+export const PLATFORMS = ['threads', 'instagram'];
 
 const linkedAccountSchema = new mongoose.Schema(
   {
     userId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     platform: { type: String, enum: PLATFORMS, required: true },
-    platformUserId: { type: String, required: true }, // the user's ID on X / Instagram
+    platformUserId: { type: String, required: true }, // the user's ID on Threads / Instagram
     username: { type: String },
     displayName: { type: String },
     avatarUrl: { type: String },
@@ -20,8 +20,7 @@ const linkedAccountSchema = new mongoose.Schema(
     tokenExpiresAt: { type: Date },
 
     // Sync bookkeeping used by the refresh logic
-    lastSinceId: { type: String }, // X: newest post ID already stored, so we only fetch newer ones
-    lastSyncedAt: { type: Date },
+    lastSyncedAt: { type: Date }, // Threads: passed as `since` so a refresh only fetches newer posts
     needsReconnect: { type: Boolean, default: false }, // set when the token is revoked/expired
   },
   { timestamps: true }

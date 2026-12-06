@@ -23,7 +23,7 @@ export function createApp() {
       saveUninitialized: false,
       cookie: {
         httpOnly: true, // JavaScript in the page cannot read the cookie
-        sameSite: 'lax', // allows the redirect back from X / Instagram
+        sameSite: 'lax', // allows the redirect back from Threads / Instagram
         secure: env.nodeEnv === 'production',
         maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
       },
