@@ -1,15 +1,32 @@
 // OWNER: Member 2 (Instagram integration)
-// Everything that talks to the Instagram API lives here: login, long-lived tokens, fetching media.
+// Everything that talks to the Instagram API lives here: login, tokens, fetching media.
 // Always call the API through utils/httpClient.js, and decrypt/encrypt tokens with utils/crypto.js.
+//
+// HOW IT WORKS (Instagram API with Facebook Login):
+//   Meta no longer lets NEW apps use "Instagram Login", so the user signs in with Facebook instead.
+//   Their Instagram Business/Creator account must be linked to a Facebook Page.
+//   1. buildAuthUrl()    -> user is sent to Facebook to approve our permissions
+//   2. handleCallback()  -> ?code  -> short-lived user token -> long-lived user token
+//                           -> GET /me/accounts -> the Page that has an Instagram account
+//                           -> we keep that Page's access token and the Instagram account ID
+//   3. fetchPosts()      -> GET /{instagram-account-id}/media with the stored Page token
+// A Page token obtained from a long-lived user token does not expire, so there is nothing to refresh.
+// INSTAGRAM_APP_ID / INSTAGRAM_APP_SECRET are the META APP's ID and secret (App settings > Basic).
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { httpClient } from '../utils/httpClient.js';
 import { decrypt } from '../utils/crypto.js';
 import { AppError } from '../utils/AppError.js';
 
-const IG_AUTH = 'https://www.instagram.com/oauth/authorize';
-const IG_TOKEN = 'https://api.instagram.com/oauth/access_token';
-const IG_GRAPH = 'https://graph.instagram.com';
+const GRAPH_VERSION = 'v26.0';
+const FB_DIALOG = `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth`;
+const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
+
+// Passed to httpClient so its error messages say "Instagram" (it also does the retries and error codes:
+// TOKEN_EXPIRED, RATE_LIMITED, PLATFORM_UNREACHABLE, PLATFORM_ERROR).
+const PLATFORM = 'Instagram';
+
+const SCOPES = ['instagram_basic', 'pages_show_list', 'pages_read_engagement'];
 
 const MEDIA_FIELDS = [
   'id',
@@ -23,7 +40,7 @@ const MEDIA_FIELDS = [
   'children{media_type,media_url,thumbnail_url}',
 ].join(',');
 
-/** Build the Business Login for Instagram URL. Returns { url, state }. */
+/** Build the Facebook login URL. Returns { url, state }. */
 export function buildAuthUrl() {
   if (!env.instagram.appId || !env.instagram.callbackUrl) {
     throw new AppError(500, 'Instagram login is not configured (INSTAGRAM_APP_ID / INSTAGRAM_CALLBACK_URL).', 'NOT_CONFIGURED');
@@ -33,83 +50,86 @@ export function buildAuthUrl() {
     client_id: env.instagram.appId,
     redirect_uri: env.instagram.callbackUrl,
     response_type: 'code',
-    scope: 'instagram_business_basic',
     state,
   });
-  return { url: `${IG_AUTH}?${params.toString()}`, state };
+  if (env.instagram.configId) {
+    // Facebook Login for Business: the permissions live in a Configuration, not in a scope list.
+    params.set('config_id', env.instagram.configId);
+    params.set('override_default_response_type', 'true'); // without it Meta returns a token instead of a code
+  } else {
+    params.set('scope', SCOPES.join(','));
+  }
+  return { url: `${FB_DIALOG}?${params.toString()}`, state };
 }
 
 /**
- * Exchange the ?code for a short-lived token, swap it for a long-lived one (~60 days), fetch the profile.
+ * Exchange the ?code for tokens, then find the user's Instagram account through their Facebook Page.
  * @returns {Promise<{ platformUserId, username, displayName, avatarUrl, accessToken, tokenExpiresAt }>}
  *   accessToken is PLAIN TEXT here: the controller must encrypt() it before saving.
+ *   tokenExpiresAt is undefined because a Page token does not expire.
  */
 export async function handleCallback({ code }) {
-  if (!code) throw new AppError(400, 'Instagram did not send a login code.', 'BAD_CALLBACK');
-  const cleanCode = String(code).replace(/#_$/, ''); // Instagram appends "#_" to the code
+  if (!code) throw new AppError(400, 'Facebook did not send a login code.', 'BAD_CALLBACK');
 
-  // 1. code -> short-lived token (about 1 hour)
-  const shortRes = await callInstagram(() =>
-    httpClient.post(
-      IG_TOKEN,
-      new URLSearchParams({
-        client_id: env.instagram.appId,
-        client_secret: env.instagram.appSecret,
-        grant_type: 'authorization_code',
-        redirect_uri: env.instagram.callbackUrl,
-        code: cleanCode,
-      }),
-      { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
-    )
-  );
-  const shortBody = shortRes.data?.data?.[0] ?? shortRes.data; // some API versions wrap the answer in data[0]
-  const shortToken = shortBody?.access_token;
-  if (!shortToken) throw new AppError(502, 'Instagram did not return an access token.', 'PLATFORM_ERROR');
+  // 1. code -> short-lived user token (about 1 hour)
+  const shortRes = await httpClient.get(`${GRAPH}/oauth/access_token`, {
+    params: {
+      client_id: env.instagram.appId,
+      client_secret: env.instagram.appSecret,
+      redirect_uri: env.instagram.callbackUrl,
+      code,
+    },
+    platform: PLATFORM,
+  });
+  const shortToken = shortRes.data?.access_token;
+  if (!shortToken) throw new AppError(502, 'Facebook did not return an access token.', 'PLATFORM_ERROR');
 
-  // 2. short-lived -> long-lived token (about 60 days)
-  const longRes = await callInstagram(() =>
-    httpClient.get(`${IG_GRAPH}/access_token`, {
-      params: {
-        grant_type: 'ig_exchange_token',
-        client_secret: env.instagram.appSecret,
-        access_token: shortToken,
-      },
-    })
-  );
-  const accessToken = longRes.data?.access_token;
-  if (!accessToken) throw new AppError(502, 'Instagram did not return a long-lived token.', 'PLATFORM_ERROR');
-  const expiresIn = Number(longRes.data?.expires_in) || 60 * 24 * 60 * 60; // seconds; default 60 days
+  // 2. short-lived -> long-lived user token (about 60 days)
+  const longRes = await httpClient.get(`${GRAPH}/oauth/access_token`, {
+    params: {
+      grant_type: 'fb_exchange_token',
+      client_id: env.instagram.appId,
+      client_secret: env.instagram.appSecret,
+      fb_exchange_token: shortToken,
+    },
+    platform: PLATFORM,
+  });
+  const userToken = longRes.data?.access_token;
+  if (!userToken) throw new AppError(502, 'Facebook did not return a long-lived token.', 'PLATFORM_ERROR');
 
-  // 3. the profile of the account that just logged in
-  const meRes = await callInstagram(() =>
-    httpClient.get(`${IG_GRAPH}/me`, {
-      params: { fields: 'user_id,username,name,profile_picture_url', access_token: accessToken },
-    })
-  );
-  const me = meRes.data ?? {};
+  // 3. the user's Pages, with the Instagram account linked to each one
+  const pagesRes = await httpClient.get(`${GRAPH}/me/accounts`, {
+    params: {
+      fields: 'id,name,access_token,instagram_business_account{id,username,name,profile_picture_url}',
+      access_token: userToken,
+    },
+    platform: PLATFORM,
+  });
+  const pages = Array.isArray(pagesRes.data?.data) ? pagesRes.data.data : [];
+  const page = pages.find((p) => p.instagram_business_account?.id && p.access_token);
+  if (!page) {
+    // Helps to find out why. Prints no tokens.
+    console.warn(
+      `[instagram] Facebook returned ${pages.length} Page(s); ${pages.filter((p) => p.instagram_business_account?.id).length} have a linked Instagram account.`,
+      pages.map((p) => p.name)
+    );
+    await logTokenDiagnosis(userToken);
+    throw new AppError(
+      400,
+      'No Instagram Business or Creator account is linked to a Facebook Page you manage. Link it to a Page in Instagram settings, then try again.',
+      'NO_INSTAGRAM_ACCOUNT'
+    );
+  }
 
+  const ig = page.instagram_business_account;
   return {
-    platformUserId: String(me.user_id ?? me.id ?? shortBody.user_id),
-    username: me.username,
-    displayName: me.name || me.username,
-    avatarUrl: me.profile_picture_url,
-    accessToken,
-    tokenExpiresAt: new Date(Date.now() + expiresIn * 1000),
+    platformUserId: String(ig.id),
+    username: ig.username,
+    displayName: ig.name || ig.username,
+    avatarUrl: ig.profile_picture_url,
+    accessToken: page.access_token, // Page token: never expires, so tokenExpiresAt stays empty
+    tokenExpiresAt: undefined,
   };
-}
-
-/**
- * Extend a long-lived token for another 60 days (the token must be at least 24 hours old).
- * @returns {Promise<{ accessToken: string, tokenExpiresAt: Date }>} plain-text token: encrypt() before saving
- */
-export async function refreshToken(account) {
-  const res = await callInstagram(() =>
-    httpClient.get(`${IG_GRAPH}/refresh_access_token`, {
-      params: { grant_type: 'ig_refresh_token', access_token: decrypt(account.accessToken) },
-    })
-  );
-  const expiresIn = Number(res.data?.expires_in) || 60 * 24 * 60 * 60;
-  return { accessToken: res.data.access_token, tokenExpiresAt: new Date(Date.now() + expiresIn * 1000) };
 }
 
 /**
@@ -118,35 +138,29 @@ export async function refreshToken(account) {
  * @returns {Promise<object>} the raw API JSON; instagram.normalizer.js turns it into Posts
  */
 export async function fetchPosts(account) {
-  const res = await callInstagram(() =>
-    httpClient.get(`${IG_GRAPH}/me/media`, {
-      params: { fields: MEDIA_FIELDS, limit: 25, access_token: decrypt(account.accessToken) },
-    })
-  );
+  const res = await httpClient.get(`${GRAPH}/${account.platformUserId}/media`, {
+    params: { fields: MEDIA_FIELDS, limit: 25, access_token: decrypt(account.accessToken) },
+    platform: PLATFORM,
+  });
   return res.data;
 }
 
-/**
- * Run one API call and turn Instagram's own error format into our AppError codes.
- * Errors that httpClient.js already converted (AppError) pass through untouched.
- */
-async function callInstagram(call) {
+/** Only used when no Instagram account was found: asks Facebook who the token belongs to and what it may do. */
+async function logTokenDiagnosis(userToken) {
   try {
-    return await call();
+    const [me, perms, debug] = await Promise.all([
+      httpClient.get(`${GRAPH}/me`, { params: { fields: 'id,name', access_token: userToken }, platform: PLATFORM }),
+      httpClient.get(`${GRAPH}/me/permissions`, { params: { access_token: userToken }, platform: PLATFORM }),
+      httpClient.get(`${GRAPH}/debug_token`, {
+        params: { input_token: userToken, access_token: `${env.instagram.appId}|${env.instagram.appSecret}` },
+        platform: PLATFORM,
+      }),
+    ]);
+    const d = debug.data?.data ?? {};
+    console.warn('[instagram] token belongs to:', me.data?.name, me.data?.id);
+    console.warn('[instagram] permissions:', (perms.data?.data ?? []).map((p) => `${p.permission}:${p.status}`).join(', ') || '(none)');
+    console.warn('[instagram] token type:', d.type, '| scopes:', (d.scopes ?? []).join(', '), '| granular:', JSON.stringify(d.granular_scopes ?? []));
   } catch (err) {
-    if (err instanceof AppError) throw err;
-
-    const apiError = err?.response?.data?.error; // Graph API error object: { message, code, ... }
-    const status = err?.response?.status;
-    if (apiError?.code === 190 || status === 401) {
-      throw new AppError(401, 'Instagram session expired, please reconnect.', 'TOKEN_EXPIRED');
-    }
-    if ([4, 17, 32, 613].includes(apiError?.code) || status === 429) {
-      throw new AppError(429, 'Instagram rate limit reached, try again in a few minutes.', 'RATE_LIMITED');
-    }
-    if (!err?.response) {
-      throw new AppError(503, 'Could not reach Instagram.', 'PLATFORM_UNREACHABLE');
-    }
-    throw new AppError(502, apiError?.message || 'Instagram returned an error.', 'PLATFORM_ERROR');
+    console.warn('[instagram] could not run the token diagnosis:', err.message);
   }
 }
