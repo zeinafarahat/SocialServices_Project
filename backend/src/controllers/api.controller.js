@@ -17,10 +17,14 @@ export async function me(req, res) {
 }
 
 // GET /api/posts?platform=&accountId=&author=&from=&to=&page=&limit= (Member 3)
+// Only the known filters are passed on; checking them is the service's job (bad input → 400 INVALID_FILTER).
 export async function getPosts(req, res) {
-  // TODO: const result = await feedService.getFeed({ userId: req.session.userId, ...req.query });
-  //       res.json(result)
-  throw notImplemented('get posts', 'Member 3');
+  const { platform, accountId, author, from, to, page, limit } = req.query;
+  const result = await feedService.getFeed({
+    userId: req.session.userId, // from the login session, never from the URL
+    platform, accountId, author, from, to, page, limit,
+  });
+  res.json(result); // { posts, page, limit, total }
 }
 
 // POST /api/feed/refresh (Member 3)

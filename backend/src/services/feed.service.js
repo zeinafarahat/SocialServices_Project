@@ -5,9 +5,9 @@
 //   platform API --(threads.service / instagram.service)--> raw JSON
 //     --(normalizers)--> shared Post objects --(upsertPosts)--> MongoDB
 //   The feed endpoint then reads from MongoDB only, sorted by createdAt.
-import { AppError, notImplemented } from '../utils/AppError.js';
+import { AppError } from '../utils/AppError.js';
 import { isDbConnected } from '../config/db.js';
-import { LinkedAccount } from '../models/LinkedAccount.js';
+import { LinkedAccount, PLATFORMS } from '../models/LinkedAccount.js';
 import { Post } from '../models/Post.js';
 import * as threadsService from './threads.service.js';
 import * as instagramService from './instagram.service.js';
@@ -176,13 +176,156 @@ export async function upsertPosts(posts) {
   };
 }
 
+// ---------------------------------------------------------------------------------------------
+// GET /api/posts: reading the combined feed
+// ---------------------------------------------------------------------------------------------
+
+const DEFAULT_PAGE = 1;
+const DEFAULT_LIMIT = 20;
+const MAX_LIMIT = 50; // a bigger ?limit= is lowered to this, so nobody can ask for the whole database at once
+const MAX_AUTHOR_LENGTH = 100;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/; // "2026-12-05"
+const OBJECT_ID = /^[0-9a-f]{24}$/i; // a MongoDB _id: 24 hex characters
+
 /**
- * Read the combined feed from MongoDB with optional filters.
+ * Read the combined feed from MongoDB, newest first, with optional filters.
+ * Only ever returns posts from the logged-in user's own linked accounts.
+ *
  * @param {{ userId, platform?, accountId?, author?, from?, to?, page?, limit? }} options
+ *   Everything except userId comes straight from the URL (?platform=threads&page=2), so it is a string
+ *   (or missing) and is validated here before it goes anywhere near the database.
  * @returns {Promise<{ posts: Array<object>, page: number, limit: number, total: number }>}
  */
-export async function getFeed(options) {
-  // TODO (Member 3, Mon 7 Dec): build a query from the filters, restrict to the user's accounts,
-  // sort({ createdAt: -1 }), skip/limit for pagination, countDocuments for total.
-  throw notImplemented('feed query', 'Member 3');
+export async function getFeed({ userId, ...query } = {}) {
+  // 1. Check and convert the filters. Bad input → 400 INVALID_FILTER with a clear message.
+  const filters = parseFeedFilters(query);
+  const { page, limit } = filters;
+
+  if (!isDbConnected()) {
+    throw new AppError(503, 'The database is not reachable right now. Try again in a moment.', 'DB_UNAVAILABLE');
+  }
+
+  // 2. Which accounts belong to this user? Every query below is limited to these IDs,
+  //    so one user can never read another user's posts, whatever they put in the URL.
+  const myAccounts = await LinkedAccount.find({ userId }).select('_id').lean();
+  let accountIds = myAccounts.map((account) => account._id);
+
+  if (filters.accountId) {
+    // Asking for one specific account: allowed only if it is one of the user's own.
+    accountIds = accountIds.filter((id) => id.equals(filters.accountId));
+    if (accountIds.length === 0) return { posts: [], page, limit, total: 0 };
+  }
+
+  // 3. Build the MongoDB query from the filters that were given.
+  const mongoQuery = { accountId: { $in: accountIds } };
+  if (filters.platform) mongoQuery.platform = filters.platform;
+  if (filters.author) {
+    // "contains", case-insensitive. The text is escaped first so characters like . * ( are matched literally.
+    mongoQuery['author.username'] = { $regex: escapeRegex(filters.author), $options: 'i' };
+  }
+  if (filters.from || filters.to) {
+    mongoQuery.createdAt = {};
+    if (filters.from) mongoQuery.createdAt.$gte = filters.from;
+    if (filters.to) mongoQuery.createdAt.$lte = filters.to;
+  }
+
+  // 4. One page of posts AND the total number of matches, both at the same time.
+  //    Sorted newest first; _id breaks ties so two posts with the same time never swap places between pages.
+  const [posts, total] = await Promise.all([
+    Post.find(mongoQuery)
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .select('-__v')
+      .lean(),
+    Post.countDocuments(mongoQuery),
+  ]);
+
+  return { posts, page, limit, total };
+}
+
+/**
+ * Turn the raw query-string values into clean, typed filters, or throw 400 INVALID_FILTER.
+ * Empty values (?author=) count as "not given", so the frontend can always send every parameter.
+ */
+function parseFeedFilters(query) {
+  const value = (name) => {
+    const raw = query[name];
+    if (raw === undefined || raw === null) return undefined;
+    if (typeof raw !== 'string') invalid(`"${name}" must be given once, as plain text.`); // e.g. ?platform=a&platform=b
+    const trimmed = raw.trim();
+    return trimmed === '' ? undefined : trimmed;
+  };
+
+  const filters = {
+    page: parsePositiveInt(value('page'), 'page', DEFAULT_PAGE),
+    limit: Math.min(parsePositiveInt(value('limit'), 'limit', DEFAULT_LIMIT), MAX_LIMIT),
+  };
+
+  const platform = value('platform');
+  if (platform !== undefined) {
+    if (!PLATFORMS.includes(platform.toLowerCase())) {
+      invalid(`"platform" must be one of: ${PLATFORMS.join(', ')}.`);
+    }
+    filters.platform = platform.toLowerCase();
+  }
+
+  const accountId = value('accountId');
+  if (accountId !== undefined) {
+    if (!OBJECT_ID.test(accountId)) invalid('"accountId" is not a valid account ID.');
+    filters.accountId = accountId;
+  }
+
+  const author = value('author');
+  if (author !== undefined) {
+    if (author.length > MAX_AUTHOR_LENGTH) invalid(`"author" can be at most ${MAX_AUTHOR_LENGTH} characters.`);
+    filters.author = author;
+  }
+
+  filters.from = parseDate(value('from'), 'from', { endOfDay: false });
+  filters.to = parseDate(value('to'), 'to', { endOfDay: true });
+  if (filters.from && filters.to && filters.from > filters.to) {
+    invalid('"from" must be on or before "to".');
+  }
+
+  return filters;
+}
+
+function parsePositiveInt(text, name, fallback) {
+  if (text === undefined) return fallback;
+  if (!/^\d+$/.test(text) || Number(text) < 1) invalid(`"${name}" must be a whole number of 1 or more.`);
+  return Number(text);
+}
+
+/**
+ * "2026-12-05" → a Date. For `to`, a plain date means the END of that day (23:59:59.999 UTC),
+ * so ?to=2026-12-05 still includes a post made at 19:45 on the 5th. A full ISO time is used as given.
+ * Dates are in UTC, like createdAt in the database (see API_CONTRACT.md).
+ */
+function parseDate(text, name, { endOfDay }) {
+  if (text === undefined) return undefined;
+
+  if (DATE_ONLY.test(text)) {
+    const date = new Date(`${text}T${endOfDay ? '23:59:59.999' : '00:00:00.000'}Z`);
+    // new Date('2026-02-30') silently becomes 2 March: reject days that do not exist.
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) {
+      invalid(`"${name}" is not a real date. Use YYYY-MM-DD, e.g. 2026-12-05.`);
+    }
+    return date;
+  }
+
+  const date = new Date(text);
+  if (!/^\d{4}-\d{2}-\d{2}T/.test(text) || Number.isNaN(date.getTime())) {
+    invalid(`"${name}" is not a valid date. Use YYYY-MM-DD, e.g. 2026-12-05.`);
+  }
+  return date;
+}
+
+/** Make user text safe to put inside a regular expression: "zeina.dev" must not match "zeinaXdev". */
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function invalid(message) {
+  throw new AppError(400, message, 'INVALID_FILTER');
 }
