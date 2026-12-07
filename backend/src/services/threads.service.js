@@ -1,40 +1,127 @@
-// OWNER: Rawan (Threads integration)
+// OWNER: Rawan (Threads integration), written with Fares
 // Everything that talks to the Threads API lives here: OAuth login, long-lived tokens, fetching posts.
 // Always call the API through utils/httpClient.js, and decrypt/encrypt tokens with utils/crypto.js.
 //
-// Threads uses the same OAuth pattern as Instagram (code -> short-lived token -> long-lived token),
-// so compare notes with Fares: the two services should look almost the same.
-import { notImplemented } from '../utils/AppError.js';
+// HOW IT WORKS (Threads has its own login, no Facebook Page needed):
+//   1. buildAuthUrl()   -> user is sent to Threads to approve the `threads_basic` permission
+//   2. handleCallback() -> ?code -> short-lived token (1 hour) -> long-lived token (60 days)
+//                          -> GET /me for the profile
+//   3. fetchPosts()     -> GET /me/threads with the stored token; a token close to expiry is refreshed first
+// THREADS_APP_ID / THREADS_APP_SECRET are the THREADS app ID and secret
+// (Use cases > Access the Threads API > Settings), NOT the ones on the Meta "App settings > Basic" page.
+import crypto from 'node:crypto';
+import { env } from '../config/env.js';
+import { httpClient } from '../utils/httpClient.js';
+import { decrypt, encrypt } from '../utils/crypto.js';
+import { AppError } from '../utils/AppError.js';
+import { LinkedAccount } from '../models/LinkedAccount.js';
 
 const THREADS_AUTH = 'https://threads.net/oauth/authorize';
 const THREADS_GRAPH = 'https://graph.threads.net';
 
+// Passed to httpClient so its error messages say "Threads" (it also does the retries and error codes:
+// TOKEN_EXPIRED, RATE_LIMITED, PLATFORM_UNREACHABLE, PLATFORM_ERROR).
+const PLATFORM = 'Threads';
+
+const SCOPE = 'threads_basic';
+const REFRESH_WHEN_DAYS_LEFT = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const POST_FIELDS = [
+  'id',
+  'media_type',
+  'media_url',
+  'thumbnail_url',
+  'permalink',
+  'username',
+  'text',
+  'timestamp',
+  'children{media_type,media_url,thumbnail_url}',
+].join(',');
+
 /** Build the Threads authorization URL. Returns { url, state }. */
 export function buildAuthUrl() {
-  // TODO (Rawan): `${THREADS_AUTH}?client_id=${env.threads.appId}&redirect_uri=${env.threads.callbackUrl}`
-  //   + `&scope=threads_basic&response_type=code&state=<random string saved in the session>`
-  throw notImplemented('Threads authorization URL', 'Rawan');
+  if (!env.threads.appId || !env.threads.callbackUrl) {
+    throw new AppError(
+      500,
+      'Threads login is not configured on the server (THREADS_APP_ID / THREADS_CALLBACK_URL).',
+      'NOT_CONFIGURED'
+    );
+  }
+  const state = crypto.randomBytes(16).toString('hex'); // checked again in the callback
+  const params = new URLSearchParams({
+    client_id: env.threads.appId,
+    redirect_uri: env.threads.callbackUrl,
+    scope: SCOPE,
+    response_type: 'code',
+    state,
+  });
+  return { url: `${THREADS_AUTH}?${params}`, state };
 }
 
 /**
  * Exchange the ?code from the callback for tokens, then fetch the Threads profile.
  * Codes expire after 1 hour; short-lived tokens after 1 hour; long-lived tokens after 60 days.
+ * @returns {Promise<{ platformUserId, username, displayName, avatarUrl, accessToken, tokenExpiresAt }>}
+ *          `accessToken` is PLAIN here: the controller encrypts it before saving.
  */
 export async function handleCallback({ code }) {
-  // TODO (Rawan):
-  // 1. POST `${THREADS_GRAPH}/oauth/access_token` (form fields: client_id, client_secret,
-  //    grant_type=authorization_code, redirect_uri, code) -> { access_token, user_id }  (short-lived)
-  // 2. GET `${THREADS_GRAPH}/access_token?grant_type=th_exchange_token&client_secret=...&access_token=<short>`
-  //    -> { access_token, expires_in }  (long-lived, ~60 days)
-  // 3. GET `${THREADS_GRAPH}/v1.0/me?fields=id,username,name,threads_profile_picture_url&access_token=<long>`
-  // Return { platformUserId, username, displayName, avatarUrl, accessToken, tokenExpiresAt }
-  throw notImplemented('Threads OAuth callback', 'Rawan');
+  // Threads appends "#_" to the code in the redirect; it is not part of the code.
+  const cleanCode = String(code ?? '').replace(/#_$/, '');
+  if (!cleanCode) throw new AppError(400, 'Threads did not send a login code. Please try again.', 'NO_CODE');
+
+  // 1. code -> short-lived token (a POST with form fields)
+  const short = await httpClient.post(
+    `${THREADS_GRAPH}/oauth/access_token`,
+    new URLSearchParams({
+      client_id: env.threads.appId,
+      client_secret: env.threads.appSecret,
+      grant_type: 'authorization_code',
+      redirect_uri: env.threads.callbackUrl,
+      code: cleanCode,
+    }),
+    { platform: PLATFORM }
+  );
+  const shortToken = short.data?.access_token;
+  if (!shortToken) throw new AppError(502, 'Threads did not return an access token.', 'PLATFORM_ERROR');
+
+  // 2. short-lived -> long-lived token (about 60 days)
+  const long = await httpClient.get(`${THREADS_GRAPH}/access_token`, {
+    params: { grant_type: 'th_exchange_token', client_secret: env.threads.appSecret, access_token: shortToken },
+    platform: PLATFORM,
+  });
+  const longToken = long.data?.access_token;
+  if (!longToken) throw new AppError(502, 'Threads did not return a long-lived token.', 'PLATFORM_ERROR');
+
+  // 3. who is this?
+  const me = await httpClient.get(`${THREADS_GRAPH}/v1.0/me`, {
+    params: { fields: 'id,username,name,threads_profile_picture_url', access_token: longToken },
+    platform: PLATFORM,
+  });
+  const profile = me.data ?? {};
+  if (!profile.id) throw new AppError(502, 'Threads did not return your profile.', 'PLATFORM_ERROR');
+
+  return {
+    platformUserId: String(profile.id),
+    username: profile.username,
+    displayName: profile.name || profile.username,
+    avatarUrl: profile.threads_profile_picture_url,
+    accessToken: longToken,
+    tokenExpiresAt: expiryDate(long.data?.expires_in),
+  };
 }
 
-/** Extend a long-lived token before it expires (call when tokenExpiresAt is close). */
+/**
+ * Extend a long-lived token before it expires (it must be at least 24 hours old and not expired yet).
+ * @returns {Promise<{ accessToken: string, tokenExpiresAt: Date|undefined }>} the new token, PLAIN
+ */
 export async function refreshToken(account) {
-  // TODO (Rawan): GET `${THREADS_GRAPH}/refresh_access_token?grant_type=th_refresh_token&access_token=<long>`
-  throw notImplemented('Threads token refresh', 'Rawan');
+  const res = await httpClient.get(`${THREADS_GRAPH}/refresh_access_token`, {
+    params: { grant_type: 'th_refresh_token', access_token: decrypt(account.accessToken) },
+    platform: PLATFORM,
+  });
+  if (!res.data?.access_token) throw new AppError(502, 'Threads did not return a refreshed token.', 'PLATFORM_ERROR');
+  return { accessToken: res.data.access_token, tokenExpiresAt: expiryDate(res.data.expires_in) };
 }
 
 /**
@@ -42,10 +129,40 @@ export async function refreshToken(account) {
  * @returns {Promise<object>} the raw API JSON; threads.normalizer.js turns it into Posts
  */
 export async function fetchPosts(account) {
-  // TODO (Rawan): GET `${THREADS_GRAPH}/v1.0/me/threads` with
-  //   fields=id,media_type,media_url,thumbnail_url,permalink,username,text,timestamp,
-  //          children{media_type,media_url,thumbnail_url}
-  //   since=<unix seconds of account.lastSyncedAt>, limit=25, access_token=<decrypted token>
-  // media_type is one of TEXT_POST, IMAGE, VIDEO, CAROUSEL_ALBUM, AUDIO, REPOST_FACADE.
-  throw notImplemented('fetching Threads posts', 'Rawan');
+  const token = await tokenForRequest(account);
+
+  const params = { fields: POST_FIELDS, limit: 25, access_token: token };
+  if (account.lastSyncedAt) {
+    params.since = Math.floor(new Date(account.lastSyncedAt).getTime() / 1000); // unix seconds
+  }
+
+  const res = await httpClient.get(`${THREADS_GRAPH}/v1.0/me/threads`, { params, platform: PLATFORM });
+  return res.data;
+}
+
+/** The decrypted token; if it expires within a week we first try to extend it and save the new one. */
+async function tokenForRequest(account) {
+  const token = decrypt(account.accessToken);
+  if (!account.tokenExpiresAt) return token;
+
+  const msLeft = new Date(account.tokenExpiresAt).getTime() - Date.now();
+  if (!Number.isFinite(msLeft) || msLeft > REFRESH_WHEN_DAYS_LEFT * DAY_MS) return token;
+
+  try {
+    const fresh = await refreshToken(account);
+    await LinkedAccount.updateOne(
+      { _id: account._id },
+      { $set: { accessToken: encrypt(fresh.accessToken), tokenExpiresAt: fresh.tokenExpiresAt, needsReconnect: false } }
+    );
+    return fresh.accessToken;
+  } catch (err) {
+    // Not fatal: if the old token still works the fetch below succeeds; if not, it reports TOKEN_EXPIRED.
+    console.warn(`[threads] could not refresh the token: ${err.message}`);
+    return token;
+  }
+}
+
+function expiryDate(expiresInSeconds) {
+  const seconds = Number(expiresInSeconds);
+  return Number.isFinite(seconds) && seconds > 0 ? new Date(Date.now() + seconds * 1000) : undefined;
 }

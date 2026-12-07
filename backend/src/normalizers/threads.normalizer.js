@@ -1,6 +1,14 @@
-// OWNER: Rawan (Threads integration)
+// OWNER: Rawan (Threads integration), written with Fares
 // Turns the raw JSON from the Threads API into our shared Post shape (see models/Post.js and docs/API_CONTRACT.md).
 // A normalizer is a PURE function: no API calls, no database. That makes it easy to test with saved JSON.
+//
+// media_type handling:
+//   TEXT_POST       -> text only, media: []
+//   IMAGE           -> one image
+//   VIDEO           -> one video (with its thumbnail as previewUrl)
+//   CAROUSEL_ALBUM  -> one entry per child image/video
+//   AUDIO           -> kept as a text-only post (skipped when it has no text)
+//   REPOST_FACADE   -> SKIPPED: it is only a pointer to someone else's post and has no content of its own
 
 /**
  * @param {object} apiResponse  the full JSON body of GET /v1.0/me/threads (with `data` and `paging`)
@@ -10,15 +18,65 @@
  *     text, media: [{ type, url, previewUrl }], permalink, createdAt: Date }
  */
 export function normalizeThreadsPosts(apiResponse, account) {
-  // TODO (Rawan, Sun 6 Dec):
-  // - posts are in apiResponse.data (may be empty: return [])
-  // - TEXT_POST      -> media: []
-  // - IMAGE          -> media: [{ type: 'image', url: item.media_url }]
-  // - VIDEO          -> media: [{ type: 'video', url: item.media_url, previewUrl: item.thumbnail_url }]
-  // - CAROUSEL_ALBUM -> one media entry per item.children.data[]
-  // - skip REPOST_FACADE and AUDIO (or keep their text only) and say so in the report
-  // - text = item.text || ''
-  // - author comes from the account (the API only returns the logged-in user's own posts)
-  // - permalink = item.permalink, createdAt = new Date(item.timestamp)
-  return [];
+  const items = Array.isArray(apiResponse?.data) ? apiResponse.data : [];
+
+  const posts = [];
+  for (const item of items) {
+    if (item?.media_type === 'REPOST_FACADE') continue;
+
+    const createdAt = parseTimestamp(item?.timestamp);
+    // Without an id or a date we cannot store the post (both are required and form the unique key): skip it.
+    if (!item?.id || !createdAt) continue;
+
+    const text = item.text || '';
+    const media = extractMedia(item);
+    if (!text && media.length === 0) continue; // nothing to show (e.g. an audio-only post)
+
+    posts.push({
+      platform: 'threads',
+      platformPostId: String(item.id),
+      accountId: account._id,
+      // The API only returns the logged-in user's own posts, so the author is the linked account.
+      author: {
+        id: account.platformUserId,
+        username: item.username || account.username,
+        name: account.displayName || account.username,
+        avatarUrl: account.avatarUrl,
+      },
+      text,
+      media,
+      permalink: item.permalink,
+      createdAt,
+    });
+  }
+  return posts;
+}
+
+function extractMedia(item) {
+  if (item.media_type === 'CAROUSEL_ALBUM') {
+    const children = Array.isArray(item.children?.data) ? item.children.data : [];
+    return children.map(toMedia).filter(Boolean);
+  }
+  const single = toMedia(item);
+  return single ? [single] : [];
+}
+
+/** One IMAGE or VIDEO object -> { type, url, previewUrl? }, or null when it has no usable URL. */
+function toMedia(m) {
+  if (!m?.media_url) return null;
+  if (m.media_type === 'VIDEO') {
+    const video = { type: 'video', url: m.media_url };
+    if (m.thumbnail_url) video.previewUrl = m.thumbnail_url;
+    return video;
+  }
+  if (m.media_type === 'IMAGE') return { type: 'image', url: m.media_url };
+  return null;
+}
+
+/** Threads sends "2026-12-05T14:30:00+0000" (offset without a colon): add it so every engine parses it. */
+function parseTimestamp(value) {
+  if (!value) return null;
+  const fixed = String(value).replace(/([+-]\d{2})(\d{2})$/, '$1:$2');
+  const date = new Date(fixed);
+  return Number.isNaN(date.getTime()) ? null : date;
 }

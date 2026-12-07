@@ -6,19 +6,56 @@ import { encrypt } from '../utils/crypto.js';
 import { User } from '../models/User.js';
 import { LinkedAccount } from '../models/LinkedAccount.js';
 import * as instagramService from '../services/instagram.service.js';
+import * as threadsService from '../services/threads.service.js';
 
 // ---- Threads (Rawan) ----
 export async function threadsLogin(req, res) {
-  // TODO: const { url, state } = threadsService.buildAuthUrl();
-  //       save state in req.session, then res.redirect(url)
-  throw notImplemented('Threads login', 'Rawan');
+  const { url, state } = threadsService.buildAuthUrl();
+  req.session.threadsState = state; // checked in the callback
+  res.redirect(url);
 }
 
 export async function threadsCallback(req, res) {
-  // TODO: check req.query.state matches the session, call threadsService.handleCallback,
-  //       create/find the User, upsert the LinkedAccount (encrypted tokens),
-  //       set req.session.userId, then res.redirect(env.frontendUrl)
-  throw notImplemented('Threads callback', 'Rawan');
+  const { code, state, error } = req.query;
+
+  // The user pressed "Cancel" on Threads' page.
+  if (error) return res.redirect(`${env.frontendUrl}/?error=threads_denied`);
+
+  const expectedState = req.session.threadsState;
+  delete req.session.threadsState; // one use only
+  if (!expectedState || state !== expectedState) {
+    throw new AppError(400, 'Threads login could not be verified. Please try again.', 'BAD_STATE');
+  }
+
+  const profile = await threadsService.handleCallback({ code });
+
+  // Which of our users does this Threads account belong to? (same rules as Instagram)
+  const existing = await LinkedAccount.findOne({ platform: 'threads', platformUserId: profile.platformUserId });
+  let userId = req.session.userId || existing?.userId;
+  if (!userId) {
+    const user = await User.create({ displayName: profile.displayName, avatarUrl: profile.avatarUrl });
+    userId = user._id;
+  }
+
+  // Save (or refresh) the linked account. The token is stored ENCRYPTED.
+  await LinkedAccount.findOneAndUpdate(
+    { platform: 'threads', platformUserId: profile.platformUserId },
+    {
+      $set: {
+        userId,
+        username: profile.username,
+        displayName: profile.displayName,
+        avatarUrl: profile.avatarUrl,
+        accessToken: encrypt(profile.accessToken),
+        tokenExpiresAt: profile.tokenExpiresAt,
+        needsReconnect: false,
+      },
+    },
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
+  );
+
+  req.session.userId = String(userId);
+  res.redirect(env.frontendUrl);
 }
 
 // ---- Instagram (Member 2) ----
@@ -67,7 +104,7 @@ export async function instagramCallback(req, res) {
         needsReconnect: false,
       },
     },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
 
   req.session.userId = String(userId);
