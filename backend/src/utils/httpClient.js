@@ -1,17 +1,95 @@
-// OWNER: Member 5
-// The ONE axios instance that Members 1 and 2 use to call the Threads and Instagram APIs.
-// Having it in one place means timeouts, retries and rate-limit handling are written once.
+/**
+ * Shared HTTP client for the Threads and Instagram APIs.
+ *
+ * - 10 s timeout on every request.
+ * - GET requests that fail temporarily (network error, timeout, 5xx) are retried twice with backoff.
+ * - Errors are converted to AppError with one of these codes:
+ *     RATE_LIMITED (429), TOKEN_EXPIRED (401), PLATFORM_UNREACHABLE (503), PLATFORM_ERROR (502).
+ *
+ * Pass the platform name in the request config so error messages name it:
+ *   httpClient.get(url, { params, platform: 'Threads' });
+ */
 import axios from 'axios';
+import { AppError } from './AppError.js';
+
+const RETRY_DELAYS_MS = [500, 1500];
+const META_RATE_LIMIT_CODES = new Set([4, 17, 32, 613]);
+const META_TOKEN_ERROR_CODE = 190;
+const USAGE_WARNING_PERCENT = 80;
 
 export const httpClient = axios.create({
-  timeout: 10_000, // never let a slow platform hang our server for more than 10 s
+  timeout: 10_000,
 });
 
-// TODO (Member 5, Sat 5 Dec):
-// 1. Retry up to 2 times with backoff (e.g. 500 ms, then 1500 ms) on network errors and 5xx responses.
-// 2. On a rate limit, do NOT retry. Threads and Instagram are Meta APIs: they report it as a Graph API
-//    error object (error.code 4, 17, 32 or 613) and send usage in the 'X-App-Usage' header.
-//    Then throw an AppError(429, 'Rate limited by <platform>, try again in N min', 'RATE_LIMITED').
-// 3. On 401, throw an AppError(401, ..., 'TOKEN_EXPIRED') so the service can refresh the token.
-// 4. Turn network errors (ENOTFOUND, ECONNRESET, timeout) into AppError(503, ..., 'PLATFORM_UNREACHABLE').
-// Tip: use httpClient.interceptors.response.use(onSuccess, onError).
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const platformOf = (config) => config?.platform ?? 'the platform';
+
+function warnIfNearLimit(response) {
+  const raw = response.headers?.['x-app-usage'];
+  if (!raw) return;
+  try {
+    const usage = JSON.parse(raw);
+    const highest = Math.max(...Object.values(usage).map(Number).filter(Number.isFinite));
+    if (highest >= USAGE_WARNING_PERCENT) {
+      console.warn(`[httpClient] ${platformOf(response.config)} API usage at ${highest}% of the limit`);
+    }
+  } catch {
+    // ignore malformed usage header
+  }
+}
+
+function minutesToWait(headers) {
+  const seconds = Number(headers?.['retry-after']);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds / 60) : 'a few';
+}
+
+function isTemporary(error) {
+  return !error.response || error.response.status >= 500;
+}
+
+function canRetry(config) {
+  const isGet = (config.method ?? 'get').toLowerCase() === 'get';
+  return isGet && Boolean(config.url) && (config.retryCount ?? 0) < RETRY_DELAYS_MS.length;
+}
+
+function onSuccess(response) {
+  warnIfNearLimit(response);
+  return response;
+}
+
+async function onError(error) {
+  if (axios.isCancel(error)) throw error;
+
+  const config = error.config ?? {};
+  const platform = platformOf(config);
+  const status = error.response?.status;
+  const metaError = error.response?.data?.error;
+
+  if (status === 429 || META_RATE_LIMIT_CODES.has(metaError?.code)) {
+    const wait = minutesToWait(error.response?.headers);
+    throw new AppError(429, `Rate limited by ${platform}, try again in ${wait} min`, 'RATE_LIMITED');
+  }
+
+  if (status === 401 || metaError?.code === META_TOKEN_ERROR_CODE) {
+    throw new AppError(401, `Your ${platform} login has expired, please reconnect`, 'TOKEN_EXPIRED');
+  }
+
+  if (isTemporary(error)) {
+    if (canRetry(config)) {
+      const attempt = config.retryCount ?? 0;
+      config.retryCount = attempt + 1;
+      await sleep(RETRY_DELAYS_MS[attempt]);
+      return httpClient(config);
+    }
+    const reason = error.response
+      ? `${platform} is having problems (HTTP ${status})`
+      : `Can't reach ${platform} right now`;
+    throw new AppError(503, reason, 'PLATFORM_UNREACHABLE');
+  }
+
+  const detail = metaError?.message ?? `HTTP ${status}`;
+  throw new AppError(502, `${platform} rejected the request: ${detail}`, 'PLATFORM_ERROR');
+}
+
+httpClient.interceptors.response.use(onSuccess, onError);
