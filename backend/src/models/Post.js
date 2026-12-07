@@ -43,7 +43,11 @@ postSchema.index({ platform: 1, platformPostId: 1 }, { unique: true });
 
 // Speed up the feed query and its filters
 postSchema.index({ createdAt: -1 });
-postSchema.index({ accountId: 1, createdAt: -1 });
+// THE feed index (GET /api/posts): every feed query filters on accountId and sorts by { createdAt: -1, _id: -1 }.
+// Because the index ends in the same order as the sort, MongoDB reads posts already in order and stops after
+// one page (explain(): 20 documents read for page 1, instead of all of the user's posts + an in-memory sort).
+// It also serves everything the older { accountId: 1, createdAt: -1 } index did.
+postSchema.index({ accountId: 1, createdAt: -1, _id: -1 });
 postSchema.index({ 'author.username': 1 });
 
 export const Post = mongoose.model('Post', postSchema);

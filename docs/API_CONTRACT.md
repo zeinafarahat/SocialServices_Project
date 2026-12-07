@@ -75,15 +75,18 @@ Query parameters (all optional):
 
 | Param | Example | Meaning |
 | --- | --- | --- |
-| `platform` | `threads` | only this platform |
-| `accountId` | `6751ef00a1b2c3d4e5f60001` | only this linked account |
-| `author` | `zeina` | author username contains this text (case-insensitive) |
-| `from`, `to` | `2026-12-01`, `2026-12-05` | posted between these dates (inclusive) |
-| `page`, `limit` | `1`, `20` | pagination, default page 1, 20 per page |
+| `platform` | `threads` | only this platform: `threads` or `instagram` |
+| `accountId` | `6751ef00a1b2c3d4e5f60001` | only this linked account (must be one of the logged-in user's own; another user's ID returns no posts) |
+| `author` | `zeina` | author username contains this text (case-insensitive; `.` `*` etc. are matched literally) |
+| `from`, `to` | `2026-12-01`, `2026-12-05` | posted between these dates, both inclusive (`to` covers the whole day; dates are UTC) |
+| `page`, `limit` | `1`, `20` | pagination: default page 1, 20 per page, at most 50 per page (a bigger `limit` is lowered to 50) |
 
 ```json
 { "posts": [ /* Post objects, newest first */ ], "page": 1, "limit": 20, "total": 57 }
 ```
+
+`total` is the number of posts matching the filters on ALL pages, so the frontend can show "page 2 of 3" (`Math.ceil(total / limit)`).
+An empty parameter (`?author=`) counts as not given. Invalid filters return `400 INVALID_FILTER`.
 
 ### POST /api/feed/refresh
 
@@ -115,6 +118,7 @@ Every error has the same shape, so the frontend can show `error.message` directl
 
 | Status | `code` | When |
 | --- | --- | --- |
+| 400 | `INVALID_FILTER` | a `GET /api/posts` filter is invalid: unknown platform, bad date, `from` after `to`, `page`/`limit` not a whole number of 1 or more, malformed `accountId` |
 | 401 | `NOT_LOGGED_IN` | no session |
 | 401 | `TOKEN_EXPIRED` | the platform token expired and could not be refreshed |
 | 404 | `NOT_FOUND` | unknown route |
