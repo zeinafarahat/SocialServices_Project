@@ -20,6 +20,7 @@ export const env = {
     appId: process.env.INSTAGRAM_APP_ID,
     appSecret: process.env.INSTAGRAM_APP_SECRET,
     callbackUrl: process.env.INSTAGRAM_CALLBACK_URL,
+    configId: process.env.INSTAGRAM_CONFIG_ID, // Facebook Login for Business configuration (holds the permissions)
   },
 };
 
