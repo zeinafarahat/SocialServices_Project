@@ -1,8 +1,10 @@
 // Controllers are thin: read the request, call a service, send the response.
 // OWNERS: health -> Member 3, me -> Member 4, posts + refresh -> Member 3.
 import { isDbConnected } from '../config/db.js';
-import { notImplemented } from '../utils/AppError.js';
+import { AppError } from '../utils/AppError.js';
 import * as feedService from '../services/feed.service.js';
+import { User } from '../models/User.js';
+import { LinkedAccount } from '../models/LinkedAccount.js';
 
 // GET /api/health: quick check that the server and database are up. Works already.
 export function health(_req, res) {
@@ -11,9 +13,22 @@ export function health(_req, res) {
 
 // GET /api/me (Member 4): the logged-in user and their linked accounts (never tokens).
 export async function me(req, res) {
-  // TODO: User.findById(req.session.userId) + LinkedAccount.find({ userId })
-  //       res.json({ user, accounts })
-  throw notImplemented('current user', 'Member 4');
+  const user = await User.findById(req.session.userId)
+    .select('displayName avatarUrl')
+    .lean();
+
+  // A stale session should behave like a logged-out browser, not leak a confusing 500.
+  if (!user) {
+    req.session.destroy(() => {});
+    throw new AppError(401, 'Please log in first.', 'NOT_LOGGED_IN');
+  }
+
+  const accounts = await LinkedAccount.find({ userId: user._id })
+    .select('platform username displayName avatarUrl needsReconnect lastSyncedAt')
+    .sort({ platform: 1 })
+    .lean();
+
+  res.json({ user, accounts });
 }
 
 // GET /api/posts?platform=&accountId=&author=&from=&to=&page=&limit= (Member 3)
