@@ -1,6 +1,6 @@
 // Controllers are thin: read the request, call a service, send the response.
 // OWNERS: Threads routes -> Rawan, Instagram routes -> Member 2, logout -> Member 4.
-import { notImplemented, AppError } from '../utils/AppError.js';
+import { AppError } from '../utils/AppError.js';
 import { env } from '../config/env.js';
 import { encrypt } from '../utils/crypto.js';
 import { User } from '../models/User.js';
@@ -113,6 +113,15 @@ export async function instagramCallback(req, res) {
 
 // ---- Session (Member 4) ----
 export async function logout(req, res) {
-  // TODO: req.session.destroy(), clear the cookie, res.json({ ok: true })
-  throw notImplemented('logout', 'Member 4');
+  // Destroying an already-empty session is still a successful logout.
+  if (!req.session) {
+    res.clearCookie('smi.sid');
+    return res.json({ ok: true });
+  }
+
+  await new Promise((resolve, reject) => {
+    req.session.destroy((err) => (err ? reject(err) : resolve()));
+  });
+  res.clearCookie('smi.sid');
+  res.json({ ok: true });
 }

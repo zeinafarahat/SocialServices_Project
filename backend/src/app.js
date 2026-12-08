@@ -2,6 +2,7 @@
 // Kept separate from server.js so the app can be started (or tested) without opening a port.
 import express from 'express';
 import session from 'express-session';
+import MongoStore from 'connect-mongo';
 import { env } from './config/env.js';
 import authRoutes from './routes/auth.routes.js';
 import apiRoutes from './routes/api.routes.js';
@@ -12,13 +13,16 @@ export function createApp() {
 
   app.use(express.json());
 
-  // Sessions (Member 4 owns this): the browser only gets an httpOnly cookie with a session ID.
-  // OAuth tokens stay on the server. TODO (Member 4): use a MongoDB session store (connect-mongo)
-  // so logins survive a server restart; the default memory store is for development only.
+  // The browser only gets an httpOnly session ID. OAuth tokens stay on the server.
+  // Storing sessions in MongoDB makes OAuth logins survive server restarts.
   app.use(
     session({
       name: 'smi.sid',
       secret: env.sessionSecret || 'dev-only-secret-change-me',
+      store: MongoStore.create({
+        mongoUrl: env.mongoUri,
+        collectionName: 'sessions',
+      }),
       resave: false,
       saveUninitialized: false,
       cookie: {

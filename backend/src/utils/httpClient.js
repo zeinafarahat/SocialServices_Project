@@ -5,6 +5,7 @@
  * - GET requests that fail temporarily (network error, timeout, 5xx) are retried twice with backoff.
  * - Errors are converted to AppError with one of these codes:
  *     RATE_LIMITED (429), TOKEN_EXPIRED (401), PLATFORM_UNREACHABLE (503), PLATFORM_ERROR (502).
+ *   Their messages are safe to show to the user (expose = true).
  *
  * Pass the platform name in the request config so error messages name it:
  *   httpClient.get(url, { params, platform: 'Threads' });
@@ -24,6 +25,12 @@ export const httpClient = axios.create({
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const platformOf = (config) => config?.platform ?? 'the platform';
+
+function platformError(statusCode, message, code) {
+  const error = new AppError(statusCode, message, code);
+  error.expose = true;
+  return error;
+}
 
 function warnIfNearLimit(response) {
   const raw = response.headers?.['x-app-usage'];
@@ -68,11 +75,11 @@ async function onError(error) {
 
   if (status === 429 || META_RATE_LIMIT_CODES.has(metaError?.code)) {
     const wait = minutesToWait(error.response?.headers);
-    throw new AppError(429, `Rate limited by ${platform}, try again in ${wait} min`, 'RATE_LIMITED');
+    throw platformError(429, `Rate limited by ${platform}, try again in ${wait} min`, 'RATE_LIMITED');
   }
 
   if (status === 401 || metaError?.code === META_TOKEN_ERROR_CODE) {
-    throw new AppError(401, `Your ${platform} login has expired, please reconnect`, 'TOKEN_EXPIRED');
+    throw platformError(401, `Your ${platform} login has expired, please reconnect`, 'TOKEN_EXPIRED');
   }
 
   if (isTemporary(error)) {
@@ -85,11 +92,11 @@ async function onError(error) {
     const reason = error.response
       ? `${platform} is having problems (HTTP ${status})`
       : `Can't reach ${platform} right now`;
-    throw new AppError(503, reason, 'PLATFORM_UNREACHABLE');
+    throw platformError(503, reason, 'PLATFORM_UNREACHABLE');
   }
 
   const detail = metaError?.message ?? `HTTP ${status}`;
-  throw new AppError(502, `${platform} rejected the request: ${detail}`, 'PLATFORM_ERROR');
+  throw platformError(502, `${platform} rejected the request: ${detail}`, 'PLATFORM_ERROR');
 }
 
 httpClient.interceptors.response.use(onSuccess, onError);
