@@ -231,7 +231,7 @@ export function Feed({ identity, demo = false, onLogout, onIdentityChange, initi
         />
         {notice && <p className="banner info" role="status">{notice}<button className="icon-button" aria-label="Dismiss" onClick={() => setNotice('')}><Icon name="close" size={15} /></button></p>}
 
-        {!loading && <p className="feed-count"><strong>{total}</strong> {total === 1 ? 'post' : 'posts'} · newest first</p>}
+        {!loading && <p className="feed-count"><strong>{total}</strong> {total === 1 ? 'post' : 'posts'} · newest first · Refresh fetches the <strong>latest</strong> posts, not the most popular</p>}
 
         <section className="feed" aria-live="polite" aria-busy={loading}>
           {loading

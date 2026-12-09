@@ -98,7 +98,7 @@ export function RefreshButton({ refreshing, disabled = false, lastUpdated, newCo
       {lastUpdated && !refreshing && (
         <span className="refresh-status" role="status">{newPostsText(newCount)} · {updatedText(lastUpdated, now)}</span>
       )}
-      <button className="button primary" onClick={onRefresh} disabled={refreshing || disabled} aria-busy={refreshing}>
+      <button className="button primary" title="Fetch the latest posts from every connected account" onClick={onRefresh} disabled={refreshing || disabled} aria-busy={refreshing}>
         <Icon name="refresh" size={16} className={refreshing ? 'spinning' : ''} />
         {refreshing ? 'Refreshing…' : 'Refresh'}
       </button>
