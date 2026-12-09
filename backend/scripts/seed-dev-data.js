@@ -1,13 +1,13 @@
 // OWNER: Zeina (backend core, database & filters)
 // DEV ONLY: fills the database with test data so GET /api/posts and its filters can be tried
-// without logging in to Threads or Instagram.
+// without logging in to Bluesky or Pixelfed.
 //
 //   cd backend && node scripts/seed-dev-data.js
 //
 // It creates (or reuses, if it already ran):
-//   - "Dev Test User" with one Threads and one Instagram LinkedAccount (dummy tokens, they cannot call any API)
-//   - the 6 posts from docs/mock-posts.json, attached to those two accounts
-//   - "Dev Other User" with one Threads account and one post, to prove users never see each other's posts
+//   - "Dev Test User" with one Bluesky and one Pixelfed LinkedAccount (dummy tokens, they cannot call any API)
+//   - the posts from docs/mock-posts.json (home feed + own posts), attached to those two accounts
+//   - "Dev Other User" with one Bluesky account and one post, to prove users never see each other's posts
 //
 // Safe to run again: posts are saved with upsertPosts (the same no-duplicates logic as a refresh).
 // Seed posts get IDs starting with "seed-", so they can never overwrite a real platform post.
@@ -33,11 +33,11 @@ if (!env.mongoUri) {
 }
 
 /** Find the seed account (by its fixed platformUserId) or create it, together with its user if needed. */
-async function seedAccount({ userId, platform, platformUserId, username, displayName, avatarUrl }) {
+async function seedAccount({ userId, platform, instanceUrl, platformUserId, username, displayName, avatarUrl, profileUrl }) {
   return LinkedAccount.findOneAndUpdate(
-    { platform, platformUserId },
+    { platform, instanceUrl, platformUserId },
     {
-      $set: { userId, username, displayName, avatarUrl },
+      $set: { userId, username, displayName, avatarUrl, profileUrl },
       $setOnInsert: { accessToken: DUMMY_TOKEN },
     },
     { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
@@ -57,16 +57,18 @@ async function main() {
   console.log(`Seeding database "${mongoose.connection.name}" on ${mongoose.connection.host}`);
 
   // --- the main test user and their two accounts ---
-  const userId = await seedUser('dev-seed-threads', 'Dev Test User');
-  const threadsAccount = await seedAccount({
-    userId, platform: 'threads', platformUserId: 'dev-seed-threads',
-    username: 'zeina_dev', displayName: 'Zeina', avatarUrl: 'https://i.pravatar.cc/100?img=47',
+  const userId = await seedUser('dev-seed-bluesky', 'Dev Test User');
+  const blueskyAccount = await seedAccount({
+    userId, platform: 'bluesky', instanceUrl: 'https://dev-seed.invalid', platformUserId: 'dev-seed-bluesky',
+    username: 'zeina.bsky.social', displayName: 'Zeina', avatarUrl: 'https://i.pravatar.cc/100?img=47',
+    profileUrl: 'https://bsky.app/profile/zeina.bsky.social',
   });
-  const instagramAccount = await seedAccount({
-    userId, platform: 'instagram', platformUserId: 'dev-seed-instagram',
-    username: 'zeina.creates', displayName: 'Zeina', avatarUrl: 'https://i.pravatar.cc/100?img=47',
+  const pixelfedAccount = await seedAccount({
+    userId, platform: 'pixelfed', instanceUrl: 'https://dev-seed.invalid', platformUserId: 'dev-seed-pixelfed',
+    username: 'zeina', displayName: 'Zeina', avatarUrl: 'https://i.pravatar.cc/100?img=47',
+    profileUrl: 'https://pixelfed.social/zeina',
   });
-  const accountFor = { threads: threadsAccount, instagram: instagramAccount };
+  const accountFor = { bluesky: blueskyAccount, pixelfed: pixelfedAccount };
 
   // --- the mock posts, mapped to those accounts ---
   const mock = JSON.parse(await readFile(new URL('../../docs/mock-posts.json', import.meta.url), 'utf8'));
@@ -79,30 +81,31 @@ async function main() {
   const result = await upsertPosts(posts);
 
   // --- a second user, whose post must NEVER show up in the first user's feed ---
-  const otherUserId = await seedUser('dev-seed-other-threads', 'Dev Other User');
+  const otherUserId = await seedUser('dev-seed-other-bluesky', 'Dev Other User');
   const otherAccount = await seedAccount({
-    userId: otherUserId, platform: 'threads', platformUserId: 'dev-seed-other-threads',
-    username: 'someone_else', displayName: 'Someone Else',
+    userId: otherUserId, platform: 'bluesky', instanceUrl: 'https://dev-seed.invalid', platformUserId: 'dev-seed-other-bluesky',
+    username: 'someone-else.bsky.social', displayName: 'Someone Else',
   });
   const otherResult = await upsertPosts([{
-    platform: 'threads',
+    platform: 'bluesky',
     platformPostId: 'seed-other-1',
     accountId: otherAccount._id,
-    author: { id: 'dev-seed-other-threads', username: 'someone_else', name: 'Someone Else' },
+    feeds: ['own'],
+    author: { id: 'dev-seed-other-bluesky', username: 'someone-else.bsky.social', name: 'Someone Else' },
     text: 'A post from ANOTHER user. It must never appear in Dev Test User\'s feed.',
     media: [],
-    permalink: 'https://www.threads.com/@someone_else/post/OTHER1',
+    permalink: 'https://bsky.app/profile/someone-else.bsky.social/post/OTHER1',
     createdAt: new Date('2026-12-03T12:00:00Z'),
   }]);
 
   console.log(`Posts: ${result.inserted + otherResult.inserted} inserted, ${result.updated + otherResult.updated} already there (updated)`);
   console.log('\nDev Test User');
   console.log(`  userId              ${userId}`);
-  console.log(`  Threads accountId   ${threadsAccount._id}  (@${threadsAccount.username})`);
-  console.log(`  Instagram accountId ${instagramAccount._id}  (@${instagramAccount.username})`);
+  console.log(`  Bluesky accountId   ${blueskyAccount._id}  (@${blueskyAccount.username})`);
+  console.log(`  Pixelfed accountId  ${pixelfedAccount._id}  (@${pixelfedAccount.username})`);
   console.log('Dev Other User');
   console.log(`  userId              ${otherUserId}`);
-  console.log(`  Threads accountId   ${otherAccount._id}  (@${otherAccount.username})`);
+  console.log(`  Bluesky accountId   ${otherAccount._id}  (@${otherAccount.username})`);
   console.log('\nNext: node scripts/test-get-feed.js');
 }
 

@@ -1,5 +1,5 @@
 /**
- * Shared HTTP client for the Threads and Instagram APIs.
+ * Shared HTTP client for the Bluesky and Pixelfed APIs.
  *
  * - 10 s timeout on every request.
  * - GET requests that fail temporarily (network error, timeout, 5xx) are retried twice with backoff.
@@ -8,15 +8,20 @@
  *   Their messages are safe to show to the user (expose = true).
  *
  * Pass the platform name in the request config so error messages name it:
- *   httpClient.get(url, { params, platform: 'Threads' });
+ *   httpClient.get(url, { params, platform: 'Bluesky' });
+ *
+ * Each platform reports errors in its own JSON shape; readApiError() understands all of them:
+ *   Bluesky (XRPC):     { "error": "ExpiredToken", "message": "Token has expired" }
+ *   Pixelfed/Mastodon:  { "error": "invalid_grant", "error_description": "..." }  or  { "error": "Record not found" }
+ *   Pixelfed (Laravel): { "message": "Unauthenticated." }
  */
 import axios from 'axios';
 import { AppError } from './AppError.js';
 
 const RETRY_DELAYS_MS = [500, 1500];
-const META_RATE_LIMIT_CODES = new Set([4, 17, 32, 613]);
-const META_TOKEN_ERROR_CODE = 190;
-const USAGE_WARNING_PERCENT = 80;
+// Bluesky answers an expired/invalid token with HTTP 400 and one of these names (not with 401).
+const TOKEN_ERROR_NAMES = new Set(['ExpiredToken', 'InvalidToken', 'AuthenticationRequired']);
+const LOW_REMAINING_REQUESTS = 20;
 
 export const httpClient = axios.create({
   timeout: 10_000,
@@ -32,23 +37,42 @@ function platformError(statusCode, message, code) {
   return error;
 }
 
+/** Both platforms send how many requests are left in this window; warn before we hit the limit. */
 function warnIfNearLimit(response) {
-  const raw = response.headers?.['x-app-usage'];
-  if (!raw) return;
-  try {
-    const usage = JSON.parse(raw);
-    const highest = Math.max(...Object.values(usage).map(Number).filter(Number.isFinite));
-    if (highest >= USAGE_WARNING_PERCENT) {
-      console.warn(`[httpClient] ${platformOf(response.config)} API usage at ${highest}% of the limit`);
-    }
-  } catch {
-    // ignore malformed usage header
+  const headers = response.headers ?? {};
+  const remaining = Number(headers['ratelimit-remaining'] ?? headers['x-ratelimit-remaining']);
+  if (Number.isFinite(remaining) && remaining < LOW_REMAINING_REQUESTS) {
+    console.warn(`[httpClient] only ${remaining} ${platformOf(response.config)} API requests left in this window`);
   }
 }
 
+/**
+ * How long until the limit resets. Headers: Retry-After (seconds), RateLimit-Reset (Bluesky: unix seconds),
+ * X-RateLimit-Reset (Pixelfed/Mastodon: a date).
+ */
 function minutesToWait(headers) {
-  const seconds = Number(headers?.['retry-after']);
-  return Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds / 60) : 'a few';
+  const retryAfter = Number(headers?.['retry-after']);
+  if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.ceil(retryAfter / 60);
+
+  const reset = headers?.['ratelimit-reset'] ?? headers?.['x-ratelimit-reset'];
+  if (reset) {
+    const resetMs = /^\d+$/.test(String(reset)) ? Number(reset) * 1000 : Date.parse(reset);
+    const minutes = Math.ceil((resetMs - Date.now()) / 60_000);
+    if (Number.isFinite(minutes) && minutes > 0) return minutes;
+  }
+  return 'a few';
+}
+
+/** { name, message } from any platform's error body (see the shapes at the top of this file). */
+export function readApiError(data) {
+  if (!data || typeof data !== 'object') return {};
+  const name = typeof data.error === 'string' ? data.error : undefined;
+  const message =
+    (typeof data.message === 'string' && data.message) ||
+    (typeof data.error_description === 'string' && data.error_description) ||
+    (typeof data.error?.message === 'string' && data.error.message) ||
+    name;
+  return { name, message };
 }
 
 function isTemporary(error) {
@@ -71,15 +95,17 @@ async function onError(error) {
   const config = error.config ?? {};
   const platform = platformOf(config);
   const status = error.response?.status;
-  const metaError = error.response?.data?.error;
+  const apiError = readApiError(error.response?.data);
 
-  if (status === 429 || META_RATE_LIMIT_CODES.has(metaError?.code)) {
+  if (status === 429 || apiError.name === 'RateLimitExceeded') {
     const wait = minutesToWait(error.response?.headers);
     throw platformError(429, `Rate limited by ${platform}, try again in ${wait} min`, 'RATE_LIMITED');
   }
 
-  if (status === 401 || metaError?.code === META_TOKEN_ERROR_CODE) {
-    throw platformError(401, `Your ${platform} login has expired, please reconnect`, 'TOKEN_EXPIRED');
+  if (status === 401 || TOKEN_ERROR_NAMES.has(apiError.name)) {
+    const expired = platformError(401, `Your ${platform} login has expired, please reconnect`, 'TOKEN_EXPIRED');
+    expired.apiError = apiError; // the login flows use this to tell "wrong password" apart from "expired"
+    throw expired;
   }
 
   if (isTemporary(error)) {
@@ -95,8 +121,11 @@ async function onError(error) {
     throw platformError(503, reason, 'PLATFORM_UNREACHABLE');
   }
 
-  const detail = metaError?.message ?? `HTTP ${status}`;
-  throw platformError(502, `${platform} rejected the request: ${detail}`, 'PLATFORM_ERROR');
+  const detail = apiError.message ?? `HTTP ${status}`;
+  const rejected = platformError(502, `${platform} rejected the request: ${detail}`, 'PLATFORM_ERROR');
+  rejected.apiError = apiError;
+  rejected.httpStatus = status;
+  throw rejected;
 }
 
 httpClient.interceptors.response.use(onSuccess, onError);

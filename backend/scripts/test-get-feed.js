@@ -22,7 +22,7 @@ function printPosts(posts) {
   for (const p of posts) {
     const date = p.createdAt.toISOString().replace('T', ' ').slice(0, 16);
     const text = p.text ? p.text.slice(0, 50) : '(no text)';
-    console.log(`     ${date}  ${p.platform.padEnd(9)} @${p.author.username.padEnd(14)} ${text}`);
+    console.log(`     ${date}  ${p.platform.padEnd(8)} ${(p.feeds ?? []).join('+').padEnd(9)} @${p.author.username.padEnd(24)} ${text}`);
   }
 }
 
@@ -61,27 +61,29 @@ async function main() {
   await connectDB(env.mongoUri);
   console.log(`Database "${mongoose.connection.name}" on ${mongoose.connection.host}`);
 
-  const threads = await LinkedAccount.findOne({ platformUserId: 'dev-seed-threads' }).lean();
-  const instagram = await LinkedAccount.findOne({ platformUserId: 'dev-seed-instagram' }).lean();
-  const other = await LinkedAccount.findOne({ platformUserId: 'dev-seed-other-threads' }).lean();
-  if (!threads || !instagram || !other) {
+  const bluesky = await LinkedAccount.findOne({ platformUserId: 'dev-seed-bluesky' }).lean();
+  const pixelfed = await LinkedAccount.findOne({ platformUserId: 'dev-seed-pixelfed' }).lean();
+  const other = await LinkedAccount.findOne({ platformUserId: 'dev-seed-other-bluesky' }).lean();
+  if (!bluesky || !pixelfed || !other) {
     console.error('No seed data found. Run first: node scripts/seed-dev-data.js');
     process.exitCode = 1;
     return;
   }
-  const userId = threads.userId;
+  const userId = bluesky.userId;
 
   console.log('\n===== Filters (as Dev Test User) =====');
-  await run('No filters: all 6 of my posts, newest first (Dev Other User\'s post is NOT here)', { userId });
-  await run('platform=threads', { userId, platform: 'threads' });
-  await run('platform=instagram', { userId, platform: 'instagram' });
-  await run('accountId = my Instagram account', { userId, accountId: String(instagram._id) });
-  await run('author=ZEINA_ (case-insensitive "contains")', { userId, author: 'ZEINA_' });
+  await run('No filters: all my posts, newest first (Dev Other User\'s post is NOT here)', { userId });
+  await run('feed=home (the Home tab)', { userId, feed: 'home' });
+  await run('feed=mine (the My posts tab)', { userId, feed: 'mine' });
+  await run('platform=bluesky', { userId, platform: 'bluesky' });
+  await run('platform=pixelfed + feed=home', { userId, platform: 'pixelfed', feed: 'home' });
+  await run('accountId = my Pixelfed account', { userId, accountId: String(pixelfed._id) });
+  await run('author=ZEINA (case-insensitive "contains", handle OR name)', { userId, author: 'ZEINA' });
   await run('author=. (escaped: only usernames with a real dot)', { userId, author: '.' });
   await run('author=nobody', { userId, author: 'nobody' });
-  await run('from=2026-12-02 to=2026-12-04 (to includes the 19:45 post on the 4th)', { userId, from: '2026-12-02', to: '2026-12-04' });
+  await run('from=2026-12-02 to=2026-12-04 (to includes the 10:00 post on the 4th)', { userId, from: '2026-12-02', to: '2026-12-04' });
   await run('from=2026-12-04 only', { userId, from: '2026-12-04' });
-  await run('Combined: platform=threads, author=dev, to=2026-12-04', { userId, platform: 'threads', author: 'dev', to: '2026-12-04' });
+  await run('Combined: platform=bluesky, author=dev, to=2026-12-09', { userId, platform: 'bluesky', author: 'dev', to: '2026-12-09' });
   await run('Pagination: limit=4, page=1', { userId, limit: '4', page: '1' });
   await run('Pagination: limit=4, page=2', { userId, limit: '4', page: '2' });
   await run('Pagination: page past the end', { userId, limit: '4', page: '3' });
@@ -93,7 +95,8 @@ async function main() {
   await run('Same account, asked for by its real owner → their 1 post', { userId: other.userId, accountId: String(other._id) });
 
   console.log('\n===== Bad input → 400 INVALID_FILTER =====');
-  await run('platform=x', { userId, platform: 'x' });
+  await run('platform=threads (no longer supported)', { userId, platform: 'threads' });
+  await run('feed=everything', { userId, feed: 'everything' });
   await run('from=yesterday', { userId, from: 'yesterday' });
   await run('to=2026-02-30 (no such day)', { userId, to: '2026-02-30' });
   await run('from after to', { userId, from: '2026-12-05', to: '2026-12-01' });
@@ -101,12 +104,13 @@ async function main() {
   await run('limit=abc', { userId, limit: 'abc' });
   await run('page=1.5', { userId, page: '1.5' });
   await run('accountId=123', { userId, accountId: '123' });
-  await run('platform given twice (?platform=a&platform=b)', { userId, platform: ['threads', 'instagram'] });
+  await run('platform given twice (?platform=a&platform=b)', { userId, platform: ['bluesky', 'pixelfed'] });
 
   console.log('\n===== Which index does MongoDB use? =====');
-  const myIds = [threads._id, instagram._id];
+  const myIds = [bluesky._id, pixelfed._id];
   await explain('the normal feed (my accounts, newest first)', { accountId: { $in: myIds } });
-  await explain('feed + platform filter', { accountId: { $in: myIds }, platform: 'threads' });
+  await explain('Home tab', { accountId: { $in: myIds }, feeds: 'home' });
+  await explain('feed + platform filter', { accountId: { $in: myIds }, platform: 'bluesky' });
   await explain('feed + author filter', { accountId: { $in: myIds }, 'author.username': { $regex: 'zeina', $options: 'i' } });
   await explain('feed + date range', {
     accountId: { $in: myIds },
