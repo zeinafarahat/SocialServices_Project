@@ -30,6 +30,7 @@ export function validateEnv() {
   const required = {
     MONGODB_URI: env.mongoUri,
     SESSION_SECRET: env.sessionSecret,
+    TOKEN_ENCRYPTION_KEY: env.tokenEncryptionKey,
   };
   const missing = Object.entries(required)
     .filter(([, value]) => !value)
