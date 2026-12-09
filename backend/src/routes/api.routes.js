@@ -11,5 +11,6 @@ router.get('/health', api.health); // public
 router.get('/me', requireAuth, api.me);
 router.get('/posts', requireAuth, api.getPosts);
 router.post('/feed/refresh', requireAuth, api.refresh);
+router.delete('/accounts/:id', requireAuth, api.disconnectAccount);
 
 export default router;

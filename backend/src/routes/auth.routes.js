@@ -1,14 +1,15 @@
-// URLs under /auth: the OAuth login flows. Mounted in app.js.
+// URLs under /auth: connecting Bluesky and Pixelfed accounts, and logging out. Mounted in app.js.
 import { Router } from 'express';
 import * as auth from '../controllers/auth.controller.js';
 
 const router = Router();
 
-router.get('/threads/login', auth.threadsLogin);
-router.get('/threads/callback', auth.threadsCallback);
+// Bluesky: our own form posts { identifier, appPassword } here (no redirect to another site).
+router.post('/bluesky/login', auth.blueskyLogin);
 
-router.get('/instagram/login', auth.instagramLogin);
-router.get('/instagram/callback', auth.instagramCallback);
+// Pixelfed: standard OAuth redirect to the user's Pixelfed server and back.
+router.get('/pixelfed/login', auth.pixelfedLogin); // ?instance=pixelfed.social
+router.get('/pixelfed/callback', auth.pixelfedCallback);
 
 router.post('/logout', auth.logout);
 

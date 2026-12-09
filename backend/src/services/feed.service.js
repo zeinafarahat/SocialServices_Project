@@ -1,24 +1,24 @@
 // OWNER: Member 3 (backend core & database)
 // The heart of the app: syncs posts from both platforms into MongoDB and reads the combined feed back.
 //
-// Data flow on refresh:
-//   platform API --(threads.service / instagram.service)--> raw JSON
+// Data flow on refresh (for every linked account, in parallel):
+//   platform API --(bluesky.service / pixelfed.service)--> raw JSON of the HOME feed + the OWN posts
 //     --(normalizers)--> shared Post objects --(upsertPosts)--> MongoDB
 //   The feed endpoint then reads from MongoDB only, sorted by createdAt.
 import { AppError } from '../utils/AppError.js';
 import { isDbConnected } from '../config/db.js';
 import { LinkedAccount, PLATFORMS } from '../models/LinkedAccount.js';
 import { Post } from '../models/Post.js';
-import * as threadsService from './threads.service.js';
-import * as instagramService from './instagram.service.js';
-import { normalizeThreadsPosts } from '../normalizers/threads.normalizer.js';
-import { normalizeInstagramPosts } from '../normalizers/instagram.normalizer.js';
+import * as blueskyService from './bluesky.service.js';
+import * as pixelfedService from './pixelfed.service.js';
+import { normalizeBlueskyPosts } from '../normalizers/bluesky.normalizer.js';
+import { normalizePixelfedPosts } from '../normalizers/pixelfed.normalizer.js';
 
 // For each platform: which service fetches the raw JSON, and which normalizer turns it into Posts.
 // Adding a platform later = one more line here; refreshFeed itself does not change.
 const PLATFORM_SYNC = {
-  threads: { label: 'Threads', fetchPosts: threadsService.fetchPosts, normalize: normalizeThreadsPosts },
-  instagram: { label: 'Instagram', fetchPosts: instagramService.fetchPosts, normalize: normalizeInstagramPosts },
+  bluesky: { label: 'Bluesky', fetchPosts: blueskyService.fetchPosts, normalize: normalizeBlueskyPosts },
+  pixelfed: { label: 'Pixelfed', fetchPosts: pixelfedService.fetchPosts, normalize: normalizePixelfedPosts },
 };
 
 /**
@@ -71,7 +71,7 @@ async function syncAccount(account, platforms) {
   const startedAt = new Date(); // remembered BEFORE fetching, so posts published during the fetch are not missed next time
   let raw;
   try {
-    raw = await platform.fetchPosts(account); // the service (Rawan / Fares) calls the platform API
+    raw = await platform.fetchPosts(account); // the platform service calls the API (home feed + own posts)
   } catch (err) {
     if (err?.code === 'TOKEN_EXPIRED') {
       // The UI can show a "Reconnect" button for this account (GET /api/me returns needsReconnect).
@@ -116,9 +116,11 @@ function platformLabel(platform, platforms) {
  * Insert new posts and update existing ones without ever creating duplicates.
  *
  * Each post becomes one "upsert" (update, or insert if missing) that looks the post up by
- * { platform, platformPostId }: the same pair the unique index in models/Post.js protects.
- *   - $set          fields that can change on the platform (edited caption, refreshed media URLs, new avatar)
- *   - $setOnInsert  fields written once, only when the post is new (original date, owner account, first seen)
+ * { accountId, platform, platformPostId }: the same triple the unique index in models/Post.js protects.
+ * (accountId is part of it because two of our users can follow the same person and both get the post.)
+ *   - $set          fields that can change on the platform (edited text, refreshed media URLs, new avatar, counts)
+ *   - $setOnInsert  fields written once, only when the post is new (original date, first seen)
+ *   - $addToSet     the feeds it was seen in ('home' / 'own'): added to, never removed or duplicated
  * All upserts go to MongoDB in ONE bulkWrite round trip.
  *
  * @param {Array<object>} posts  objects in the shared Post shape (output of a normalizer)
@@ -151,19 +153,24 @@ export async function upsertPosts(posts) {
       author: p.author,
       text: p.text ?? '',
       media: p.media ?? [],
+      sensitive: Boolean(p.sensitive),
       permalink: p.permalink,
       lastFetchedAt: now,
     };
+    if (p.link?.url) $set.link = p.link;
+    if (p.repostedBy?.username) $set.repostedBy = p.repostedBy;
     const $setOnInsert = {
-      accountId: p.accountId,
       createdAt: p.createdAt,
       firstSeenAt: now,
     };
     addEngagement(p, now, $set, $setOnInsert);
+    const update = { $set, $setOnInsert };
+    if (Array.isArray(p.feeds) && p.feeds.length > 0) update.$addToSet = { feeds: { $each: p.feeds } };
     return {
       updateOne: {
-        filter: { platform: p.platform, platformPostId: String(p.platformPostId) },
-        update: { $set, $setOnInsert },
+        // On insert MongoDB copies these three values from the filter into the new document.
+        filter: { accountId: p.accountId, platform: p.platform, platformPostId: String(p.platformPostId) },
+        update,
         upsert: true,
       },
     };
@@ -173,17 +180,17 @@ export async function upsertPosts(posts) {
   const result = await Post.bulkWrite(operations, { ordered: false });
   return {
     inserted: result.upsertedCount, // documents that did not exist before
-    updated: result.matchedCount, // documents that already existed (found by platform + platformPostId)
+    updated: result.matchedCount, // documents that already existed (found by accountId + platform + platformPostId)
     skipped,
   };
 }
 
-const ENGAGEMENT_FIELDS = ['likeCount', 'commentCount'];
+const ENGAGEMENT_FIELDS = ['likeCount', 'commentCount', 'repostCount'];
 
 /**
- * Likes and comments CHANGE over time, so unlike createdAt they go in $set (overwritten every refresh).
- * But only when the platform actually gave us a number this time: if Threads insights failed for one
- * post, we keep the last known count instead of wiping it. A brand-new post with no number starts as null.
+ * Likes, replies and reposts CHANGE over time, so unlike createdAt they go in $set (overwritten every refresh).
+ * But only when the platform actually gave us a number this time: if a count is missing in one refresh,
+ * we keep the last known count instead of wiping it. A brand-new post with no number starts as null.
  * (MongoDB refuses the same field in both $set and $setOnInsert, so each field goes in exactly one.)
  */
 function addEngagement(post, now, $set, $setOnInsert) {
@@ -203,6 +210,21 @@ function isCount(value) {
   return Number.isInteger(value) && value >= 0;
 }
 
+/**
+ * DELETE /api/accounts/:id: remove one of the user's linked accounts and the posts it fetched.
+ * Another user's account ID simply is not found (404), so nobody can disconnect someone else's account.
+ */
+export async function disconnectAccount(userId, accountId) {
+  if (!OBJECT_ID.test(String(accountId))) throw new AppError(400, 'That is not a valid account ID.', 'INVALID_ACCOUNT');
+  if (!isDbConnected()) {
+    throw new AppError(503, 'The database is not reachable right now. Try again in a moment.', 'DB_UNAVAILABLE');
+  }
+  const account = await LinkedAccount.findOneAndDelete({ _id: accountId, userId });
+  if (!account) throw new AppError(404, 'That account is not connected to you.', 'ACCOUNT_NOT_FOUND');
+  const { deletedCount } = await Post.deleteMany({ accountId: account._id });
+  return { ok: true, removedPosts: deletedCount };
+}
+
 // ---------------------------------------------------------------------------------------------
 // GET /api/posts: reading the combined feed
 // ---------------------------------------------------------------------------------------------
@@ -213,13 +235,15 @@ const MAX_LIMIT = 50; // a bigger ?limit= is lowered to this, so nobody can ask 
 const MAX_AUTHOR_LENGTH = 100;
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/; // "2026-12-05"
 const OBJECT_ID = /^[0-9a-f]{24}$/i; // a MongoDB _id: 24 hex characters
+// ?feed= value -> the value stored in Post.feeds
+const FEED_FILTERS = { home: 'home', mine: 'own' };
 
 /**
  * Read the combined feed from MongoDB, newest first, with optional filters.
  * Only ever returns posts from the logged-in user's own linked accounts.
  *
- * @param {{ userId, platform?, accountId?, author?, from?, to?, page?, limit? }} options
- *   Everything except userId comes straight from the URL (?platform=threads&page=2), so it is a string
+ * @param {{ userId, feed?, platform?, accountId?, author?, from?, to?, page?, limit? }} options
+ *   Everything except userId comes straight from the URL (?feed=home&platform=bluesky&page=2), so it is a string
  *   (or missing) and is validated here before it goes anywhere near the database.
  * @returns {Promise<{ posts: Array<object>, page: number, limit: number, total: number }>}
  */
@@ -245,10 +269,13 @@ export async function getFeed({ userId, ...query } = {}) {
 
   // 3. Build the MongoDB query from the filters that were given.
   const mongoQuery = { accountId: { $in: accountIds } };
+  if (filters.feed) mongoQuery.feeds = filters.feed; // matches posts whose feeds array CONTAINS it
   if (filters.platform) mongoQuery.platform = filters.platform;
   if (filters.author) {
-    // "contains", case-insensitive. The text is escaped first so characters like . * ( are matched literally.
-    mongoQuery['author.username'] = { $regex: escapeRegex(filters.author), $options: 'i' };
+    // "contains", case-insensitive, in the handle OR the display name.
+    // The text is escaped first so characters like . * ( are matched literally.
+    const pattern = { $regex: escapeRegex(filters.author), $options: 'i' };
+    mongoQuery.$or = [{ 'author.username': pattern }, { 'author.name': pattern }];
   }
   if (filters.from || filters.to) {
     mongoQuery.createdAt = {};
@@ -288,6 +315,12 @@ function parseFeedFilters(query) {
     page: parsePositiveInt(value('page'), 'page', DEFAULT_PAGE),
     limit: Math.min(parsePositiveInt(value('limit'), 'limit', DEFAULT_LIMIT), MAX_LIMIT),
   };
+
+  const feed = value('feed');
+  if (feed !== undefined) {
+    if (!FEED_FILTERS[feed.toLowerCase()]) invalid('"feed" must be "home" or "mine".');
+    filters.feed = FEED_FILTERS[feed.toLowerCase()];
+  }
 
   const platform = value('platform');
   if (platform !== undefined) {

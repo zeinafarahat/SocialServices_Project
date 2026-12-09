@@ -4,6 +4,7 @@ import mongoose from 'mongoose';
 import { User } from '../models/User.js';
 import { LinkedAccount } from '../models/LinkedAccount.js';
 import { Post } from '../models/Post.js';
+import { OAuthApp } from '../models/OAuthApp.js';
 
 export async function connectDB(uri) {
   mongoose.set('strictQuery', true);
@@ -19,12 +20,14 @@ export async function connectDB(uri) {
     serverSelectionTimeoutMS: 10_000,
   });
 
-  // Wait until every index declared in the models exists BEFORE the server accepts requests.
-  // The most important one is the unique { platform, platformPostId } index on posts:
-  // it is the database-level guarantee that a refresh can never store the same post twice.
-  // If old duplicate data already exists, building it fails and we say so clearly.
+  // Make the indexes in MongoDB match the models BEFORE the server accepts requests.
+  // The most important one is the unique { accountId, platform, platformPostId } index on posts:
+  // it is the database-level guarantee that a refresh can never store the same post twice for an account.
+  // syncIndexes() also DROPS indexes the models no longer declare. That matters here: the old
+  // Threads/Instagram unique index { platform, platformPostId } would otherwise stay in the database and
+  // refuse the same home-feed post for a second user. If old duplicate data exists, we say so clearly.
   try {
-    await Promise.all([User.init(), LinkedAccount.init(), Post.init()]);
+    await Promise.all([User.syncIndexes(), LinkedAccount.syncIndexes(), Post.syncIndexes(), OAuthApp.syncIndexes()]);
   } catch (err) {
     throw new Error(`Could not build the database indexes: ${err.message}`);
   }

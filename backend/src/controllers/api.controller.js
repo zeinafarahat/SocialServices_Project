@@ -24,20 +24,21 @@ export async function me(req, res) {
   }
 
   const accounts = await LinkedAccount.find({ userId: user._id })
-    .select('platform username displayName avatarUrl needsReconnect lastSyncedAt')
+    .select('platform username displayName avatarUrl profileUrl instanceUrl needsReconnect lastSyncedAt')
     .sort({ platform: 1 })
     .lean();
 
   res.json({ user, accounts });
 }
 
-// GET /api/posts?platform=&accountId=&author=&from=&to=&page=&limit= (Member 3)
+// GET /api/posts?feed=&platform=&accountId=&author=&from=&to=&page=&limit= (Member 3)
+// feed=home -> the home timelines, feed=mine -> the user's own posts, nothing -> both.
 // Only the known filters are passed on; checking them is the service's job (bad input → 400 INVALID_FILTER).
 export async function getPosts(req, res) {
-  const { platform, accountId, author, from, to, page, limit } = req.query;
+  const { feed, platform, accountId, author, from, to, page, limit } = req.query;
   const result = await feedService.getFeed({
     userId: req.session.userId, // from the login session, never from the URL
-    platform, accountId, author, from, to, page, limit,
+    feed, platform, accountId, author, from, to, page, limit,
   });
   res.json(result); // { posts, page, limit, total }
 }
@@ -48,4 +49,12 @@ export async function getPosts(req, res) {
 export async function refresh(req, res) {
   const result = await feedService.refreshFeed(req.session.userId);
   res.json(result); // { inserted, updated, errors: [{ platform, code, message }] }
+}
+
+// DELETE /api/accounts/:id (Member 3)
+// Disconnect one linked account: removes it, its saved tokens and its saved posts.
+// The user stays logged in (they can connect it again, or keep using their other account).
+export async function disconnectAccount(req, res) {
+  const result = await feedService.disconnectAccount(req.session.userId, req.params.id);
+  res.json(result); // { ok: true, removedPosts }
 }

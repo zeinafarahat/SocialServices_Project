@@ -11,16 +11,16 @@ export const env = {
   mongoUri: process.env.MONGODB_URI,
   sessionSecret: process.env.SESSION_SECRET,
   tokenEncryptionKey: process.env.TOKEN_ENCRYPTION_KEY,
-  threads: {
-    appId: process.env.THREADS_APP_ID, // the THREADS app ID, not the Meta/Facebook one
-    appSecret: process.env.THREADS_APP_SECRET,
-    callbackUrl: process.env.THREADS_CALLBACK_URL,
+  appName: process.env.APP_NAME || 'One Feed', // shown to users on the Pixelfed login page
+  // Bluesky needs NO keys: anyone can use its API. These are the public services used to find an account.
+  bluesky: {
+    appViewUrl: process.env.BLUESKY_APPVIEW_URL || 'https://public.api.bsky.app', // turns a handle into a DID
+    plcDirectoryUrl: process.env.BLUESKY_PLC_URL || 'https://plc.directory', // turns a DID into its server (PDS)
   },
-  instagram: {
-    appId: process.env.INSTAGRAM_APP_ID,
-    appSecret: process.env.INSTAGRAM_APP_SECRET,
-    callbackUrl: process.env.INSTAGRAM_CALLBACK_URL,
-    configId: process.env.INSTAGRAM_CONFIG_ID, // Facebook Login for Business configuration (holds the permissions)
+  // Pixelfed needs NO keys either: our app registers itself on each Pixelfed server automatically.
+  pixelfed: {
+    callbackUrl: process.env.PIXELFED_CALLBACK_URL || 'http://localhost:3000/auth/pixelfed/callback',
+    defaultInstance: process.env.PIXELFED_DEFAULT_INSTANCE || 'pixelfed.social',
   },
 };
 
@@ -42,8 +42,4 @@ export function validateEnv() {
     process.exit(1);
   }
 
-  // Platform keys are optional at startup so each member can run the server
-  // before every platform is set up. Their routes will report what is missing.
-  if (!env.threads.appId) console.warn('THREADS_APP_ID not set: Threads login will not work yet.');
-  if (!env.instagram.appId) console.warn('INSTAGRAM_APP_ID not set: Instagram login will not work yet.');
 }
