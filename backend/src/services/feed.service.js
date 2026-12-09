@@ -82,7 +82,7 @@ async function syncAccount(account, platforms) {
   const posts = platform.normalize(raw, account); // pure function: platform JSON → shared Post shape
   const counts = await upsertPosts(posts);
 
-  // Only after a successful save: remember when we last synced (the Threads service sends it as `since`),
+  // Only after a successful save: remember when we last synced,
   // and clear the "please reconnect" flag because the token clearly works.
   await LinkedAccount.updateOne({ _id: account._id }, { $set: { lastSyncedAt: startedAt, needsReconnect: false } });
   return counts;
@@ -146,26 +146,28 @@ export async function upsertPosts(posts) {
   if (valid.length === 0) return { inserted: 0, updated: 0, skipped };
 
   const now = new Date();
-  const operations = valid.map((p) => ({
-    updateOne: {
-      filter: { platform: p.platform, platformPostId: String(p.platformPostId) },
-      update: {
-        $set: {
-          author: p.author,
-          text: p.text ?? '',
-          media: p.media ?? [],
-          permalink: p.permalink,
-          lastFetchedAt: now,
-        },
-        $setOnInsert: {
-          accountId: p.accountId,
-          createdAt: p.createdAt,
-          firstSeenAt: now,
-        },
+  const operations = valid.map((p) => {
+    const $set = {
+      author: p.author,
+      text: p.text ?? '',
+      media: p.media ?? [],
+      permalink: p.permalink,
+      lastFetchedAt: now,
+    };
+    const $setOnInsert = {
+      accountId: p.accountId,
+      createdAt: p.createdAt,
+      firstSeenAt: now,
+    };
+    addEngagement(p, now, $set, $setOnInsert);
+    return {
+      updateOne: {
+        filter: { platform: p.platform, platformPostId: String(p.platformPostId) },
+        update: { $set, $setOnInsert },
+        upsert: true,
       },
-      upsert: true,
-    },
-  }));
+    };
+  });
 
   // ordered: false → MongoDB still saves the other posts if one of them fails.
   const result = await Post.bulkWrite(operations, { ordered: false });
@@ -174,6 +176,31 @@ export async function upsertPosts(posts) {
     updated: result.matchedCount, // documents that already existed (found by platform + platformPostId)
     skipped,
   };
+}
+
+const ENGAGEMENT_FIELDS = ['likeCount', 'commentCount'];
+
+/**
+ * Likes and comments CHANGE over time, so unlike createdAt they go in $set (overwritten every refresh).
+ * But only when the platform actually gave us a number this time: if Threads insights failed for one
+ * post, we keep the last known count instead of wiping it. A brand-new post with no number starts as null.
+ * (MongoDB refuses the same field in both $set and $setOnInsert, so each field goes in exactly one.)
+ */
+function addEngagement(post, now, $set, $setOnInsert) {
+  let gotAny = false;
+  for (const field of ENGAGEMENT_FIELDS) {
+    if (isCount(post[field])) {
+      $set[field] = post[field];
+      gotAny = true;
+    } else {
+      $setOnInsert[field] = null;
+    }
+  }
+  if (gotAny) $set.statsUpdatedAt = now;
+}
+
+function isCount(value) {
+  return Number.isInteger(value) && value >= 0;
 }
 
 // ---------------------------------------------------------------------------------------------

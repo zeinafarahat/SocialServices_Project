@@ -7,7 +7,8 @@
  * @param {object} account      the LinkedAccount document ({ _id, platformUserId, username, displayName, avatarUrl })
  * @returns {Array<object>}     posts in the shared shape:
  *   { platform: 'instagram', platformPostId, accountId, author: { id, username, name, avatarUrl },
- *     text, media: [{ type, url, previewUrl }], permalink, createdAt: Date }
+ *     text, media: [{ type, url, previewUrl }], permalink, createdAt: Date,
+ *     likeCount: number|null, commentCount: number|null }
  */
 export function normalizeInstagramPosts(apiResponse, account) {
   const items = Array.isArray(apiResponse?.data) ? apiResponse.data : [];
@@ -33,6 +34,8 @@ export function normalizeInstagramPosts(apiResponse, account) {
       media: extractMedia(item),
       permalink: item.permalink,
       createdAt,
+      likeCount: toCount(item.like_count), // missing when the owner hid likes -> null
+      commentCount: toCount(item.comments_count),
     });
   }
   return posts;
@@ -58,6 +61,11 @@ function toMedia(m) {
   }
   if (m.media_type === 'IMAGE') return { type: 'image', url: m.media_url };
   return null;
+}
+
+/** A whole number >= 0, or null when Instagram did not send one. */
+function toCount(value) {
+  return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 /**

@@ -9,7 +9,9 @@
       "text": "Text-only post on Threads. The feed should still look good without any media.",
       "media": [],
       "permalink": "https://www.threads.com/@zeina_dev/post/MOCK1",
-      "createdAt": "2026-12-05T14:30:00.000Z"
+      "createdAt": "2026-12-05T14:30:00.000Z",
+      "likeCount": 42,
+      "commentCount": 7
     },
     {
       "_id": "mock-2",
@@ -20,7 +22,9 @@
       "text": "Single photo on Instagram 📸",
       "media": [{ "type": "image", "url": "https://picsum.photos/seed/smi-2/800/800" }],
       "permalink": "https://www.instagram.com/p/MOCK2/",
-      "createdAt": "2026-12-05T11:10:00.000Z"
+      "createdAt": "2026-12-05T11:10:00.000Z",
+      "likeCount": 318,
+      "commentCount": 25
     },
     {
       "_id": "mock-3",
@@ -37,7 +41,9 @@
         }
       ],
       "permalink": "https://www.threads.com/@zeina_dev/post/MOCK3",
-      "createdAt": "2026-12-04T19:45:00.000Z"
+      "createdAt": "2026-12-04T19:45:00.000Z",
+      "likeCount": 12,
+      "commentCount": 0
     },
     {
       "_id": "mock-4",
@@ -52,7 +58,9 @@
         { "type": "image", "url": "https://picsum.photos/seed/smi-4c/800/800" }
       ],
       "permalink": "https://www.instagram.com/p/MOCK4/",
-      "createdAt": "2026-12-03T09:00:00.000Z"
+      "createdAt": "2026-12-03T09:00:00.000Z",
+      "likeCount": null,
+      "commentCount": 4
     },
     {
       "_id": "mock-5",
@@ -66,7 +74,9 @@
         { "type": "image", "url": "https://example.invalid/broken-image.jpg" }
       ],
       "permalink": "https://www.threads.com/@zeina_dev/post/MOCK5",
-      "createdAt": "2026-12-02T16:20:00.000Z"
+      "createdAt": "2026-12-02T16:20:00.000Z",
+      "likeCount": 96,
+      "commentCount": 13
     },
     {
       "_id": "mock-6",
@@ -83,7 +93,9 @@
         }
       ],
       "permalink": "https://www.instagram.com/reel/MOCK6/",
-      "createdAt": "2026-12-01T20:00:00.000Z"
+      "createdAt": "2026-12-01T20:00:00.000Z",
+      "likeCount": 5,
+      "commentCount": 1
     }
   ],
   "page": 1,

@@ -28,6 +28,9 @@ and `GET /api/posts` returns it.
   ],
   "permalink": "https://www.threads.com/@zeina_dev/post/DAbCdEfGhIj",
   "createdAt": "2026-12-05T14:30:00.000Z",
+  "likeCount": 42,
+  "commentCount": 7,
+  "statsUpdatedAt": "2026-12-05T15:00:00.000Z",
   "firstSeenAt": "2026-12-05T15:00:00.000Z",
   "lastFetchedAt": "2026-12-05T15:00:00.000Z"
 }
@@ -40,6 +43,14 @@ and `GET /api/posts` returns it.
 | `text` | `""` when the post has no text (never `null`) |
 | `media` | `[]` when the post has no media. `type` is `"image"`, `"video"` or `"gif"`. For videos, `url` must be playable in a `<video>` tag (mp4) |
 | `createdAt` | when it was posted on the platform, ISO 8601 in UTC. The feed is sorted by this, newest first |
+| `likeCount` | number of likes at the last refresh. `null` = unknown (Instagram owner hid likes, or the Threads insights permission is missing): show nothing, not `0` |
+| `commentCount` | number of comments (Instagram) or replies (Threads) at the last refresh. `null` = unknown, same rule |
+| `statsUpdatedAt` | when `likeCount`/`commentCount` were last read from the platform. Missing when they never were |
+
+Counts are a snapshot: they change only when the user presses Refresh (`POST /api/feed/refresh`).
+Instagram returns them as post fields (`like_count`, `comments_count`). Threads needs one
+`GET /{post-id}/insights?metric=likes,replies` call per post and the `threads_manage_insights`
+permission, so a Threads account connected before this was added must log in with Threads again.
 
 ## 2. Endpoints
 

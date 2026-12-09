@@ -20,7 +20,7 @@ const linkedAccountSchema = new mongoose.Schema(
     tokenExpiresAt: { type: Date },
 
     // Sync bookkeeping used by the refresh logic
-    lastSyncedAt: { type: Date }, // Threads: passed as `since` so a refresh only fetches newer posts
+    lastSyncedAt: { type: Date }, // when the last successful refresh of this account started (shown in the UI)
     needsReconnect: { type: Boolean, default: false }, // set when the token is revoked/expired
   },
   { timestamps: true }
