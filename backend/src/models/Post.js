@@ -33,6 +33,14 @@ const postSchema = new mongoose.Schema({
   // (We do not use Mongoose's automatic timestamps on this model, so the name is free.)
   createdAt: { type: Date, required: true },
 
+  // ENGAGEMENT: how many likes and comments the post had at the last refresh.
+  // null = the platform did not tell us (e.g. the owner hid the like count, or the Threads insights
+  // permission was not granted). The frontend shows nothing in that case, never a fake 0.
+  // These change over time, so every refresh overwrites them (feed.service.js upsertPosts).
+  likeCount: { type: Number, min: 0, default: null },
+  commentCount: { type: Number, min: 0, default: null }, // Instagram comments / Threads replies
+  statsUpdatedAt: { type: Date }, // when likeCount/commentCount were last read from the platform
+
   firstSeenAt: { type: Date, default: Date.now }, // when our app first stored it
   lastFetchedAt: { type: Date, default: Date.now }, // when a refresh last saw it
 });

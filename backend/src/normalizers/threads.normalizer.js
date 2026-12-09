@@ -15,7 +15,8 @@
  * @param {object} account      the LinkedAccount document ({ _id, platformUserId, username, displayName, avatarUrl })
  * @returns {Array<object>}     posts in the shared shape:
  *   { platform: 'threads', platformPostId, accountId, author: { id, username, name, avatarUrl },
- *     text, media: [{ type, url, previewUrl }], permalink, createdAt: Date }
+ *     text, media: [{ type, url, previewUrl }], permalink, createdAt: Date,
+ *     likeCount: number|null, commentCount: number|null }
  */
 export function normalizeThreadsPosts(apiResponse, account) {
   const items = Array.isArray(apiResponse?.data) ? apiResponse.data : [];
@@ -47,6 +48,10 @@ export function normalizeThreadsPosts(apiResponse, account) {
       media,
       permalink: item.permalink,
       createdAt,
+      // Threads has no like/reply fields on the post itself: threads.service.js fetches each post's
+      // insights and attaches the raw answer as item.insights. Missing (no permission / failed) -> null.
+      likeCount: insightValue(item.insights, 'likes'),
+      commentCount: insightValue(item.insights, 'replies'),
     });
   }
   return posts;
@@ -71,6 +76,17 @@ function toMedia(m) {
   }
   if (m.media_type === 'IMAGE') return { type: 'image', url: m.media_url };
   return null;
+}
+
+/**
+ * Read one metric from the raw insights JSON:
+ *   { data: [ { name: 'likes', values: [ { value: 12 } ] }, { name: 'replies', values: [ { value: 3 } ] } ] }
+ * Returns a whole number >= 0, or null when the metric is not there.
+ */
+function insightValue(insights, metric) {
+  const entry = Array.isArray(insights?.data) ? insights.data.find((d) => d?.name === metric) : undefined;
+  const value = entry?.values?.[0]?.value ?? entry?.total_value?.value;
+  return Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 /** Threads sends "2026-12-05T14:30:00+0000" (offset without a colon): add it so every engine parses it. */

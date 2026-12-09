@@ -38,6 +38,10 @@ const MEDIA_FIELDS = [
   'timestamp',
   'username',
   'children{media_type,media_url,thumbnail_url}',
+  // Engagement counts (no extra permission needed). like_count is left out by Instagram when the
+  // owner hid the like count; the normalizer then stores null.
+  'like_count',
+  'comments_count',
 ].join(',');
 
 /** Build the Facebook login URL. Returns { url, state }. */
